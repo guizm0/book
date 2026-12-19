@@ -82,7 +82,7 @@ These filters are meant to cut the chart down toward one higher-quality idea per
 **Levels**
 - Entry: confirmation close, or the tagged FVG midpoint if that input is on
 - Stop: beyond the tagged FVG or S/R zone that justified the entry, plus a tick buffer. The latest swing is used only when no FVG or zone was tagged. A setup is skipped if that stop is wider than 1× ATR(14)
-- TP1 / TP2: next opposing FVG, S/R, overnight level, or opening-range level that still pays at least 1.5R / 2.5R; otherwise the fixed R fallback
+- TP1 / TP2: next opposing FVG, S/R, overnight level, or opening-range level that still pays at least 2.0R / 3.0R; otherwise the fixed R fallback
 
 Only one recommended setup stays active at a time. It ends at stop, TP2, session flatten (strategy), or the max-age input. With **One setup per session day** on, a finished setup does not free the chart for a second recommendation that same session.
 
