@@ -1,0 +1,795 @@
+//@version=6
+indicator("Futures Confluence", shorttitle = "FConf", overlay = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 500)
+
+// -----------------------------------------------------------------------------
+// Inputs
+// -----------------------------------------------------------------------------
+grpSess = "Session and VWAP"
+sessionMode = input.string("RTH", "Session", options = ["RTH", "Globex", "Custom"], group = grpSess)
+customSession = input.session("0930-1600", "Custom session", group = grpSess)
+sessionTz = input.string("America/New_York", "Session timezone", group = grpSess)
+tradeOnlyInSession = input.bool(true, "Recommend trades only inside the session", group = grpSess)
+showVwap = input.bool(true, "Show session VWAP", group = grpSess)
+showBands = input.bool(true, "Show VWAP bands", group = grpSess)
+bandMult1 = input.float(1.0, "Band 1 multiplier", minval = 0.1, step = 0.1, group = grpSess)
+bandMult2 = input.float(2.0, "Band 2 multiplier", minval = 0.1, step = 0.1, group = grpSess)
+useHtfVwap = input.bool(true, "Use higher-timeframe VWAP", group = grpSess)
+htfTf = input.timeframe("60", "Higher timeframe", group = grpSess)
+
+grpFvg = "Fair value gaps"
+showFvg = input.bool(true, "Show FVGs", group = grpFvg)
+minFvgTicks = input.int(4, "Minimum FVG size (ticks)", minval = 1, group = grpFvg)
+fvgMaxAge = input.int(80, "FVG max age (bars)", minval = 5, group = grpFvg)
+maxOpenFvgs = input.int(12, "Max open FVGs per side", minval = 1, maxval = 40, group = grpFvg)
+keepFilledFvgs = input.bool(false, "Keep mitigated FVGs on the chart", group = grpFvg)
+
+grpSr = "Support and resistance"
+showSr = input.bool(true, "Show S/R zones", group = grpSr)
+pivotLeft = input.int(5, "Pivot left bars", minval = 1, group = grpSr)
+pivotRight = input.int(5, "Pivot right bars", minval = 1, group = grpSr)
+zoneWidthTicks = input.int(8, "Zone width (ticks)", minval = 1, group = grpSr)
+maxZones = input.int(8, "Max pivot zones", minval = 2, maxval = 20, group = grpSr)
+showSessionHL = input.bool(true, "Show session high / low", group = grpSr)
+showPrevDay = input.bool(true, "Show previous day high / low / close", group = grpSr)
+showRound = input.bool(false, "Show round numbers", group = grpSr)
+roundStepOverride = input.float(0.0, "Round-number step (0 = auto)", minval = 0.0, step = 0.1, group = grpSr)
+
+grpFib = "Fibonacci retracement"
+showFib = input.bool(true, "Show Fib retracement", group = grpFib)
+fibTolTicks = input.int(4, "Fib reaction tolerance (ticks)", minval = 1, group = grpFib)
+useFib236 = input.bool(false, "Include 0.236", group = grpFib)
+useFib382 = input.bool(true, "Include 0.382", group = grpFib)
+useFib500 = input.bool(true, "Include 0.500", group = grpFib)
+useFib618 = input.bool(true, "Include 0.618", group = grpFib)
+useFib786 = input.bool(false, "Include 0.786", group = grpFib)
+
+grpTrade = "Confluence and trades"
+minConfluences = input.int(3, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
+useFvgConf = input.bool(true, "Count FVG reaction", group = grpTrade)
+useSrConf = input.bool(true, "Count S/R reaction", group = grpTrade)
+useVwapConf = input.bool(true, "Count VWAP hold / reclaim", group = grpTrade)
+useStructConf = input.bool(true, "Count structure agreement", group = grpTrade)
+useHtfConf = input.bool(true, "Count higher-timeframe VWAP agreement", group = grpTrade)
+useFibConf = input.bool(true, "Count Fib reaction", group = grpTrade)
+entryAtFvgMid = input.bool(false, "Recommend entry at FVG midpoint", group = grpTrade)
+stopBufferTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpTrade)
+tp1R = input.float(1.5, "TP1 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
+tp2R = input.float(2.5, "TP2 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
+useStructureTargets = input.bool(true, "Prefer structure targets over fixed R", group = grpTrade)
+maxSetupBars = input.int(40, "Setup max age (bars)", minval = 5, group = grpTrade)
+tickOverride = input.float(0.0, "Tick size override (0 = auto)", minval = 0.0, step = 0.01, group = grpTrade)
+showTradeDrawings = input.bool(true, "Show entry / SL / TP drawings", group = grpTrade)
+showTable = input.bool(true, "Show info table", group = grpTrade)
+
+// -----------------------------------------------------------------------------
+// Types
+// -----------------------------------------------------------------------------
+type FvgZone
+    box bx
+    float top
+    float bot
+    int born
+    bool bull
+    bool active
+
+type SrZone
+    float top
+    float bot
+    float mid
+    int born
+    bool fromHigh
+
+// -----------------------------------------------------------------------------
+// Helpers
+// -----------------------------------------------------------------------------
+tickSize = tickOverride > 0 ? tickOverride : syminfo.mintick
+atrValue = ta.atr(14)
+tickerUpper = str.upper(syminfo.ticker)
+isMgc = str.contains(tickerUpper, "MGC")
+isMnq = str.contains(tickerUpper, "MNQ")
+isMes = str.contains(tickerUpper, "MES")
+
+autoRoundStep = isMgc ? 10.0 : isMes ? 25.0 : isMnq ? 100.0 : close >= 1000 ? 50.0 : close >= 100 ? 10.0 : 1.0
+roundStep = roundStepOverride > 0 ? roundStepOverride : autoRoundStep
+
+sessionStr = sessionMode == "RTH" ? "0930-1600" : sessionMode == "Globex" ? "1800-1700" : customSession
+inSession = not na(time(timeframe.period, sessionStr, sessionTz))
+sessionStart = inSession and (na(inSession[1]) or not inSession[1])
+sessionEnd = not inSession and inSession[1]
+
+px(float price) =>
+    str.tostring(price, format.mintick)
+
+// -----------------------------------------------------------------------------
+// Session VWAP with optional bands
+// -----------------------------------------------------------------------------
+src = hlc3
+vol = nz(volume)
+
+var float sumPV = 0.0
+var float sumV = 0.0
+var float sumPV2 = 0.0
+var float lastVwap = na
+var float lastSd = na
+
+if sessionStart
+    sumPV := src * vol
+    sumV := vol
+    sumPV2 := src * src * vol
+else if inSession
+    sumPV += src * vol
+    sumV += vol
+    sumPV2 += src * src * vol
+
+float vwapValue = na
+float vwapSd = na
+if inSession and sumV > 0
+    vwapValue := sumPV / sumV
+    vwapSd := math.sqrt(math.max(sumPV2 / sumV - vwapValue * vwapValue, 0.0))
+    lastVwap := vwapValue
+    lastSd := vwapSd
+else
+    vwapValue := lastVwap
+    vwapSd := lastSd
+
+upper1 = na(vwapValue) or na(vwapSd) ? na : vwapValue + bandMult1 * vwapSd
+lower1 = na(vwapValue) or na(vwapSd) ? na : vwapValue - bandMult1 * vwapSd
+upper2 = na(vwapValue) or na(vwapSd) ? na : vwapValue + bandMult2 * vwapSd
+lower2 = na(vwapValue) or na(vwapSd) ? na : vwapValue - bandMult2 * vwapSd
+
+plotVwap = plot(showVwap ? vwapValue : na, "Session VWAP", color = color.new(color.orange, 0), linewidth = 2)
+plotUpper1 = plot(showVwap and showBands ? upper1 : na, "VWAP +1", color = color.new(color.orange, 55))
+plotLower1 = plot(showVwap and showBands ? lower1 : na, "VWAP -1", color = color.new(color.orange, 55))
+plotUpper2 = plot(showVwap and showBands ? upper2 : na, "VWAP +2", color = color.new(color.gray, 65))
+plotLower2 = plot(showVwap and showBands ? lower2 : na, "VWAP -2", color = color.new(color.gray, 65))
+fill(plotUpper1, plotLower1, color = showVwap and showBands ? color.new(color.orange, 92) : na, title = "VWAP band 1 fill")
+
+// -----------------------------------------------------------------------------
+// Higher-timeframe VWAP and previous-day levels
+// -----------------------------------------------------------------------------
+htfVwap = request.security(syminfo.tickerid, htfTf, ta.vwap(hlc3), lookahead = barmerge.lookahead_off)
+plot(useHtfVwap and showVwap ? htfVwap : na, "HTF VWAP", color = color.new(color.aqua, 0), linewidth = 1, style = plot.style_stepline)
+
+[pdHigh, pdLow, pdClose] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+
+var float sessHigh = na
+var float sessLow = na
+if sessionStart
+    sessHigh := high
+    sessLow := low
+else if inSession
+    sessHigh := math.max(nz(sessHigh, high), high)
+    sessLow := math.min(nz(sessLow, low), low)
+
+plot(showSessionHL ? sessHigh : na, "Session high", color = color.new(color.red, 40), style = plot.style_stepline)
+plot(showSessionHL ? sessLow : na, "Session low", color = color.new(color.green, 40), style = plot.style_stepline)
+plot(showPrevDay ? pdHigh : na, "Prev day high", color = color.new(color.red, 20), style = plot.style_circles)
+plot(showPrevDay ? pdLow : na, "Prev day low", color = color.new(color.green, 20), style = plot.style_circles)
+plot(showPrevDay ? pdClose : na, "Prev day close", color = color.new(color.gray, 20), style = plot.style_circles)
+
+// -----------------------------------------------------------------------------
+// Structure from confirmed pivots
+// -----------------------------------------------------------------------------
+ph = ta.pivothigh(high, pivotLeft, pivotRight)
+pl = ta.pivotlow(low, pivotLeft, pivotRight)
+
+var float swingHigh1 = na
+var float swingHigh2 = na
+var float swingLow1 = na
+var float swingLow2 = na
+var int swingHighBar = na
+var int swingLowBar = na
+
+if not na(ph)
+    swingHigh2 := swingHigh1
+    swingHigh1 := ph
+    swingHighBar := bar_index - pivotRight
+if not na(pl)
+    swingLow2 := swingLow1
+    swingLow1 := pl
+    swingLowBar := bar_index - pivotRight
+
+bullStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 > swingHigh2 and swingLow1 > swingLow2
+bearStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 < swingHigh2 and swingLow1 < swingLow2
+longBias = not na(vwapValue) and close > vwapValue and bullStruct
+shortBias = not na(vwapValue) and close < vwapValue and bearStruct
+
+// -----------------------------------------------------------------------------
+// Fibonacci retracement from the latest confirmed swing
+// -----------------------------------------------------------------------------
+fibRangeOk = not na(swingHigh1) and not na(swingLow1) and not na(swingHighBar) and not na(swingLowBar) and swingHigh1 > swingLow1
+fibUpImpulse = fibRangeOk and swingHighBar > swingLowBar
+fibDownImpulse = fibRangeOk and swingLowBar > swingHighBar
+fibSpan = fibRangeOk ? swingHigh1 - swingLow1 : na
+fibTol = fibTolTicks * tickSize
+fibStartBar = fibUpImpulse ? swingLowBar : fibDownImpulse ? swingHighBar : na
+
+f_fib_px(float ratio) =>
+    not fibRangeOk ? na : fibUpImpulse ? swingHigh1 - ratio * fibSpan : fibDownImpulse ? swingLow1 + ratio * fibSpan : na
+
+f_fib_hit_long(float level) =>
+    fibUpImpulse and not na(level) and low <= level + fibTol and close >= level - fibTol and close > open
+
+f_fib_hit_short(float level) =>
+    fibDownImpulse and not na(level) and high >= level - fibTol and close <= level + fibTol and close < open
+
+fib236 = f_fib_px(0.236)
+fib382 = f_fib_px(0.382)
+fib500 = f_fib_px(0.500)
+fib618 = f_fib_px(0.618)
+fib786 = f_fib_px(0.786)
+
+float taggedFibLevel = na
+float taggedFibRatio = na
+bool fibLong = false
+bool fibShort = false
+
+if useFib236 and f_fib_hit_long(fib236)
+    fibLong := true
+    taggedFibLevel := fib236
+    taggedFibRatio := 0.236
+if useFib382 and f_fib_hit_long(fib382)
+    fibLong := true
+    taggedFibLevel := fib382
+    taggedFibRatio := 0.382
+if useFib500 and f_fib_hit_long(fib500)
+    fibLong := true
+    taggedFibLevel := fib500
+    taggedFibRatio := 0.500
+if useFib618 and f_fib_hit_long(fib618)
+    fibLong := true
+    taggedFibLevel := fib618
+    taggedFibRatio := 0.618
+if useFib786 and f_fib_hit_long(fib786)
+    fibLong := true
+    taggedFibLevel := fib786
+    taggedFibRatio := 0.786
+if useFib236 and f_fib_hit_short(fib236)
+    fibShort := true
+    taggedFibLevel := fib236
+    taggedFibRatio := 0.236
+if useFib382 and f_fib_hit_short(fib382)
+    fibShort := true
+    taggedFibLevel := fib382
+    taggedFibRatio := 0.382
+if useFib500 and f_fib_hit_short(fib500)
+    fibShort := true
+    taggedFibLevel := fib500
+    taggedFibRatio := 0.500
+if useFib618 and f_fib_hit_short(fib618)
+    fibShort := true
+    taggedFibLevel := fib618
+    taggedFibRatio := 0.618
+if useFib786 and f_fib_hit_short(fib786)
+    fibShort := true
+    taggedFibLevel := fib786
+    taggedFibRatio := 0.786
+
+var array<line> fibLines = array.new_line()
+var array<label> fibLabels = array.new_label()
+if barstate.islast
+    if fibLines.size() > 0
+        for i = 0 to fibLines.size() - 1
+            fibLines.get(i).delete()
+        fibLines.clear()
+    if fibLabels.size() > 0
+        for i = 0 to fibLabels.size() - 1
+            fibLabels.get(i).delete()
+        fibLabels.clear()
+    if showFib and fibRangeOk and not na(fibStartBar)
+        int x1 = math.max(fibStartBar, 0)
+        int x2 = bar_index + 8
+        fibLines.push(line.new(x1, swingLow1, x2, swingLow1, color = color.new(color.gray, 30), style = line.style_dotted))
+        fibLines.push(line.new(x1, swingHigh1, x2, swingHigh1, color = color.new(color.gray, 30), style = line.style_dotted))
+        fibLabels.push(label.new(x2, swingLow1, "Fib 0 / 1", style = label.style_label_left, color = color.new(color.gray, 70), textcolor = color.white, size = size.tiny))
+        fibLabels.push(label.new(x2, swingHigh1, "Fib 1 / 0", style = label.style_label_left, color = color.new(color.gray, 70), textcolor = color.white, size = size.tiny))
+        if useFib236
+            fibLines.push(line.new(x1, fib236, x2, fib236, color = color.new(color.yellow, 20)))
+            fibLabels.push(label.new(x2, fib236, "0.236 " + px(fib236), style = label.style_label_left, color = color.new(color.yellow, 40), textcolor = color.black, size = size.tiny))
+        if useFib382
+            fibLines.push(line.new(x1, fib382, x2, fib382, color = color.new(color.yellow, 10)))
+            fibLabels.push(label.new(x2, fib382, "0.382 " + px(fib382), style = label.style_label_left, color = color.new(color.yellow, 30), textcolor = color.black, size = size.tiny))
+        if useFib500
+            fibLines.push(line.new(x1, fib500, x2, fib500, color = color.new(color.orange, 10)))
+            fibLabels.push(label.new(x2, fib500, "0.500 " + px(fib500), style = label.style_label_left, color = color.new(color.orange, 30), textcolor = color.white, size = size.tiny))
+        if useFib618
+            fibLines.push(line.new(x1, fib618, x2, fib618, color = color.new(color.fuchsia, 0), width = 2))
+            fibLabels.push(label.new(x2, fib618, "0.618 " + px(fib618), style = label.style_label_left, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny))
+        if useFib786
+            fibLines.push(line.new(x1, fib786, x2, fib786, color = color.new(color.purple, 10)))
+            fibLabels.push(label.new(x2, fib786, "0.786 " + px(fib786), style = label.style_label_left, color = color.new(color.purple, 30), textcolor = color.white, size = size.tiny))
+
+// -----------------------------------------------------------------------------
+// Fair value gaps
+// -----------------------------------------------------------------------------
+var array<FvgZone> fvgs = array.new<FvgZone>()
+minFvgSize = minFvgTicks * tickSize
+bullGap = bar_index >= 2 and low > high[2] and low - high[2] >= minFvgSize
+bearGap = bar_index >= 2 and high < low[2] and low[2] - high >= minFvgSize
+
+if barstate.isconfirmed
+    if fvgs.size() > 0
+        for i = fvgs.size() - 1 to 0
+            FvgZone z = fvgs.get(i)
+            if z.active
+                if showFvg and not na(z.bx)
+                    z.bx.set_right(bar_index)
+                bool mitigated = z.bull ? low <= z.bot : high >= z.top
+                bool expired = bar_index - z.born > fvgMaxAge
+                if mitigated or expired
+                    z.active := false
+                    if showFvg and not na(z.bx)
+                        if keepFilledFvgs
+                            z.bx.set_right(bar_index)
+                            z.bx.set_bgcolor(color.new(color.gray, 90))
+                            z.bx.set_border_color(color.new(color.gray, 70))
+                        else
+                            z.bx.delete()
+                            z.bx := na
+                    fvgs.remove(i)
+    if bullGap
+        box b = na
+        if showFvg
+            b := box.new(bar_index - 2, low, bar_index, high[2], border_color = color.new(color.teal, 30), bgcolor = color.new(color.teal, 82))
+        fvgs.push(FvgZone.new(b, low, high[2], bar_index, true, true))
+    if bearGap
+        box b = na
+        if showFvg
+            b := box.new(bar_index - 2, low[2], bar_index, high, border_color = color.new(color.maroon, 30), bgcolor = color.new(color.maroon, 82))
+        fvgs.push(FvgZone.new(b, low[2], high, bar_index, false, true))
+
+    int bullCount = 0
+    int bearCount = 0
+    if fvgs.size() > 0
+        for i = fvgs.size() - 1 to 0
+            FvgZone z = fvgs.get(i)
+            if z.bull
+                bullCount += 1
+            else
+                bearCount += 1
+        while bullCount > maxOpenFvgs or bearCount > maxOpenFvgs
+            bool removed = false
+            for i = 0 to (fvgs.size() == 0 ? na : fvgs.size() - 1)
+                FvgZone z = fvgs.get(i)
+                bool overCap = z.bull ? bullCount > maxOpenFvgs : bearCount > maxOpenFvgs
+                if overCap
+                    if not na(z.bx)
+                        z.bx.delete()
+                    fvgs.remove(i)
+                    if z.bull
+                        bullCount -= 1
+                    else
+                        bearCount -= 1
+                    removed := true
+                    break
+            if not removed
+                break
+
+// -----------------------------------------------------------------------------
+// Support / resistance zones from pivots
+// -----------------------------------------------------------------------------
+var array<SrZone> zones = array.new<SrZone>()
+zoneHalf = zoneWidthTicks * tickSize * 0.5
+
+if barstate.isconfirmed
+    if not na(ph)
+        bool merged = false
+        if zones.size() > 0
+            for i = 0 to zones.size() - 1
+                SrZone z = zones.get(i)
+                if math.abs(z.mid - ph) <= zoneWidthTicks * tickSize
+                    z.mid := (z.mid + ph) * 0.5
+                    z.top := z.mid + zoneHalf
+                    z.bot := z.mid - zoneHalf
+                    z.born := bar_index
+                    merged := true
+                    break
+        if not merged
+            zones.push(SrZone.new(ph + zoneHalf, ph - zoneHalf, ph, bar_index, true))
+    if not na(pl)
+        bool merged = false
+        if zones.size() > 0
+            for i = 0 to zones.size() - 1
+                SrZone z = zones.get(i)
+                if math.abs(z.mid - pl) <= zoneWidthTicks * tickSize
+                    z.mid := (z.mid + pl) * 0.5
+                    z.top := z.mid + zoneHalf
+                    z.bot := z.mid - zoneHalf
+                    z.born := bar_index
+                    merged := true
+                    break
+        if not merged
+            zones.push(SrZone.new(pl + zoneHalf, pl - zoneHalf, pl, bar_index, false))
+    while zones.size() > maxZones
+        zones.shift()
+
+var array<box> srBoxes = array.new_box()
+if barstate.islast
+    if srBoxes.size() > 0
+        for i = 0 to srBoxes.size() - 1
+            srBoxes.get(i).delete()
+        srBoxes.clear()
+    if showSr and zones.size() > 0
+        for i = 0 to zones.size() - 1
+            SrZone z = zones.get(i)
+            color fillCol = z.fromHigh ? color.new(color.red, 88) : color.new(color.green, 88)
+            color borderCol = z.fromHigh ? color.new(color.red, 50) : color.new(color.green, 50)
+            srBoxes.push(box.new(math.max(bar_index - 40, 0), z.top, bar_index + 8, z.bot, border_color = borderCol, bgcolor = fillCol))
+
+var array<line> roundLines = array.new_line()
+if barstate.islast
+    if roundLines.size() > 0
+        for i = 0 to roundLines.size() - 1
+            roundLines.get(i).delete()
+        roundLines.clear()
+    if showRound and roundStep > 0
+        float base = math.round(close / roundStep) * roundStep
+        for k = -3 to 3
+            float lvl = base + k * roundStep
+            roundLines.push(line.new(math.max(bar_index - 40, 0), lvl, bar_index + 8, lvl, color = color.new(color.silver, 40), style = line.style_dotted))
+
+// -----------------------------------------------------------------------------
+// Confluence scan
+// -----------------------------------------------------------------------------
+float taggedBullTop = na
+float taggedBullBot = na
+float taggedBearTop = na
+float taggedBearBot = na
+bool fvgLong = false
+bool fvgShort = false
+
+if fvgs.size() > 0
+    for z in fvgs
+        if z.active and z.bull and bar_index > z.born and low <= z.top and close >= z.bot
+            fvgLong := true
+            taggedBullTop := z.top
+            taggedBullBot := z.bot
+        if z.active and not z.bull and bar_index > z.born and high >= z.bot and close <= z.top
+            fvgShort := true
+            taggedBearTop := z.top
+            taggedBearBot := z.bot
+
+float taggedSupTop = na
+float taggedSupBot = na
+float taggedResTop = na
+float taggedResBot = na
+bool srLong = false
+bool srShort = false
+
+if zones.size() > 0
+    for z in zones
+        if low <= z.top and close >= z.bot and close >= z.mid
+            srLong := true
+            taggedSupTop := z.top
+            taggedSupBot := z.bot
+        if high >= z.bot and close <= z.top and close <= z.mid
+            srShort := true
+            taggedResTop := z.top
+            taggedResBot := z.bot
+
+if showSessionHL and not na(sessLow) and low <= sessLow + zoneHalf and close >= sessLow
+    srLong := true
+    taggedSupTop := sessLow + zoneHalf
+    taggedSupBot := sessLow - zoneHalf
+if showSessionHL and not na(sessHigh) and high >= sessHigh - zoneHalf and close <= sessHigh
+    srShort := true
+    taggedResTop := sessHigh + zoneHalf
+    taggedResBot := sessHigh - zoneHalf
+if showPrevDay and not na(pdLow) and low <= pdLow + zoneHalf and close >= pdLow
+    srLong := true
+    taggedSupTop := pdLow + zoneHalf
+    taggedSupBot := pdLow - zoneHalf
+if showPrevDay and not na(pdHigh) and high >= pdHigh - zoneHalf and close <= pdHigh
+    srShort := true
+    taggedResTop := pdHigh + zoneHalf
+    taggedResBot := pdHigh - zoneHalf
+if showPrevDay and not na(pdClose) and low <= pdClose + zoneHalf and close >= pdClose and close > open
+    srLong := true
+if showPrevDay and not na(pdClose) and high >= pdClose - zoneHalf and close <= pdClose and close < open
+    srShort := true
+if showRound and roundStep > 0
+    float nearestRound = math.round(close / roundStep) * roundStep
+    if low <= nearestRound + zoneHalf and close >= nearestRound and close > open
+        srLong := true
+    if high >= nearestRound - zoneHalf and close <= nearestRound and close < open
+        srShort := true
+
+bool vwapLong = not na(vwapValue) and ((low <= vwapValue and close > vwapValue) or (close[1] < vwapValue[1] and close > vwapValue) or (close > vwapValue and low <= vwapValue + zoneHalf))
+bool vwapShort = not na(vwapValue) and ((high >= vwapValue and close < vwapValue) or (close[1] > vwapValue[1] and close < vwapValue) or (close < vwapValue and high >= vwapValue - zoneHalf))
+bool htfLong = not useHtfVwap or na(htfVwap) or close > htfVwap
+bool htfShort = not useHtfVwap or na(htfVwap) or close < htfVwap
+
+int longScore = 0
+int shortScore = 0
+int enabledCount = 0
+if useFvgConf
+    enabledCount += 1
+    longScore += fvgLong ? 1 : 0
+    shortScore += fvgShort ? 1 : 0
+if useSrConf
+    enabledCount += 1
+    longScore += srLong ? 1 : 0
+    shortScore += srShort ? 1 : 0
+if useVwapConf
+    enabledCount += 1
+    longScore += vwapLong ? 1 : 0
+    shortScore += vwapShort ? 1 : 0
+if useStructConf
+    enabledCount += 1
+    longScore += bullStruct ? 1 : 0
+    shortScore += bearStruct ? 1 : 0
+if useHtfConf and useHtfVwap
+    enabledCount += 1
+    longScore += htfLong ? 1 : 0
+    shortScore += htfShort ? 1 : 0
+if useFibConf
+    enabledCount += 1
+    longScore += fibLong ? 1 : 0
+    shortScore += fibShort ? 1 : 0
+
+int needed = math.min(minConfluences, math.max(enabledCount, 1))
+bool confirmLong = close > open and close >= low + (high - low) * 0.5
+bool confirmShort = close < open and close <= high - (high - low) * 0.5
+bool sessionOk = not tradeOnlyInSession or inSession
+
+// -----------------------------------------------------------------------------
+// Trade levels
+// -----------------------------------------------------------------------------
+f_long_stop(float entryPx, float fvgBot, float srBot, float swing) =>
+    float invalid = entryPx
+    bool have = false
+    if not na(fvgBot)
+        invalid := fvgBot
+        have := true
+    if not na(srBot)
+        invalid := have ? math.min(invalid, srBot) : srBot
+        have := true
+    if not na(swing)
+        invalid := have ? math.min(invalid, swing) : swing
+        have := true
+    float raw = have ? invalid : entryPx - math.max(atrValue, tickSize * 8)
+    raw - stopBufferTicks * tickSize
+
+f_short_stop(float entryPx, float fvgTop, float srTop, float swing) =>
+    float invalid = entryPx
+    bool have = false
+    if not na(fvgTop)
+        invalid := fvgTop
+        have := true
+    if not na(srTop)
+        invalid := have ? math.max(invalid, srTop) : srTop
+        have := true
+    if not na(swing)
+        invalid := have ? math.max(invalid, swing) : swing
+        have := true
+    float raw = have ? invalid : entryPx + math.max(atrValue, tickSize * 8)
+    raw + stopBufferTicks * tickSize
+
+f_next_above(float entryPx, float minPx) =>
+    float best = na
+    if fvgs.size() > 0
+        for z in fvgs
+            if z.active and not z.bull and z.bot > entryPx and z.bot >= minPx
+                best := na(best) ? z.bot : math.min(best, z.bot)
+    if zones.size() > 0
+        for z in zones
+            if z.bot > entryPx and z.bot >= minPx
+                best := na(best) ? z.bot : math.min(best, z.bot)
+    if showSessionHL and not na(sessHigh) and sessHigh > entryPx and sessHigh >= minPx
+        best := na(best) ? sessHigh : math.min(best, sessHigh)
+    if showPrevDay and not na(pdHigh) and pdHigh > entryPx and pdHigh >= minPx
+        best := na(best) ? pdHigh : math.min(best, pdHigh)
+    best
+
+f_next_below(float entryPx, float maxPx) =>
+    float best = na
+    if fvgs.size() > 0
+        for z in fvgs
+            if z.active and z.bull and z.top < entryPx and z.top <= maxPx
+                best := na(best) ? z.top : math.max(best, z.top)
+    if zones.size() > 0
+        for z in zones
+            if z.top < entryPx and z.top <= maxPx
+                best := na(best) ? z.top : math.max(best, z.top)
+    if showSessionHL and not na(sessLow) and sessLow < entryPx and sessLow <= maxPx
+        best := na(best) ? sessLow : math.max(best, sessLow)
+    if showPrevDay and not na(pdLow) and pdLow < entryPx and pdLow <= maxPx
+        best := na(best) ? pdLow : math.max(best, pdLow)
+    best
+
+var bool setupActive = false
+var int setupDir = 0
+var int setupBar = na
+var float setupEntry = na
+var float setupStop = na
+var float setupTp1 = na
+var float setupTp2 = na
+var bool tp1Hit = false
+var int lastSignalBar = na
+
+bool stopHitEvent = false
+bool tp1HitEvent = false
+bool tp2HitEvent = false
+bool setupExpiredEvent = false
+
+if setupActive and barstate.isconfirmed
+    if setupDir == 1
+        if low <= setupStop
+            stopHitEvent := true
+            setupActive := false
+        else
+            if not tp1Hit and high >= setupTp1
+                tp1Hit := true
+                tp1HitEvent := true
+            if high >= setupTp2
+                tp2HitEvent := true
+                setupActive := false
+    else if setupDir == -1
+        if high >= setupStop
+            stopHitEvent := true
+            setupActive := false
+        else
+            if not tp1Hit and low <= setupTp1
+                tp1Hit := true
+                tp1HitEvent := true
+            if low <= setupTp2
+                tp2HitEvent := true
+                setupActive := false
+    if setupActive and bar_index - setupBar >= maxSetupBars
+        setupExpiredEvent := true
+        setupActive := false
+
+bool longSignal = false
+bool shortSignal = false
+
+if barstate.isconfirmed and sessionOk and not setupActive
+    if longBias and confirmLong and longScore >= needed
+        longSignal := true
+    else if shortBias and confirmShort and shortScore >= needed
+        shortSignal := true
+
+if longSignal
+    float entryPx = close
+    if entryAtFvgMid and not na(taggedBullTop) and not na(taggedBullBot)
+        entryPx := (taggedBullTop + taggedBullBot) * 0.5
+    float stopPx = f_long_stop(entryPx, taggedBullBot, taggedSupBot, swingLow1)
+    if stopPx >= entryPx
+        stopPx := entryPx - math.max(atrValue, tickSize * 8) - stopBufferTicks * tickSize
+    float risk = entryPx - stopPx
+    float minTp1 = entryPx + tp1R * risk
+    float minTp2 = entryPx + tp2R * risk
+    float tp1Px = minTp1
+    float tp2Px = minTp2
+    if useStructureTargets
+        float structTp1 = f_next_above(entryPx, minTp1)
+        float structTp2 = f_next_above(entryPx, math.max(minTp2, nz(structTp1, minTp1) + tickSize))
+        tp1Px := na(structTp1) ? minTp1 : structTp1
+        tp2Px := na(structTp2) ? math.max(minTp2, tp1Px + risk) : structTp2
+    if tp2Px <= tp1Px
+        tp2Px := tp1Px + risk
+    setupActive := true
+    setupDir := 1
+    setupBar := bar_index
+    setupEntry := entryPx
+    setupStop := stopPx
+    setupTp1 := tp1Px
+    setupTp2 := tp2Px
+    tp1Hit := false
+    lastSignalBar := bar_index
+
+if shortSignal
+    float entryPx = close
+    if entryAtFvgMid and not na(taggedBearTop) and not na(taggedBearBot)
+        entryPx := (taggedBearTop + taggedBearBot) * 0.5
+    float stopPx = f_short_stop(entryPx, taggedBearTop, taggedResTop, swingHigh1)
+    if stopPx <= entryPx
+        stopPx := entryPx + math.max(atrValue, tickSize * 8) + stopBufferTicks * tickSize
+    float risk = stopPx - entryPx
+    float minTp1 = entryPx - tp1R * risk
+    float minTp2 = entryPx - tp2R * risk
+    float tp1Px = minTp1
+    float tp2Px = minTp2
+    if useStructureTargets
+        float structTp1 = f_next_below(entryPx, minTp1)
+        float structTp2 = f_next_below(entryPx, math.min(minTp2, nz(structTp1, minTp1) - tickSize))
+        tp1Px := na(structTp1) ? minTp1 : structTp1
+        tp2Px := na(structTp2) ? math.min(minTp2, tp1Px - risk) : structTp2
+    if tp2Px >= tp1Px
+        tp2Px := tp1Px - risk
+    setupActive := true
+    setupDir := -1
+    setupBar := bar_index
+    setupEntry := entryPx
+    setupStop := stopPx
+    setupTp1 := tp1Px
+    setupTp2 := tp2Px
+    tp1Hit := false
+    lastSignalBar := bar_index
+
+// -----------------------------------------------------------------------------
+// Signal labels and active trade drawings
+// -----------------------------------------------------------------------------
+var array<label> sigLabels = array.new_label()
+if longSignal or shortSignal
+    string txt = longSignal ? "LONG " + str.tostring(longScore) : "SHORT " + str.tostring(shortScore)
+    label lb = label.new(bar_index, longSignal ? low : high, txt, style = longSignal ? label.style_label_up : label.style_label_down, color = longSignal ? color.new(color.teal, 10) : color.new(color.maroon, 10), textcolor = color.white, size = size.small)
+    sigLabels.push(lb)
+    if sigLabels.size() > 40
+        label.delete(sigLabels.shift())
+
+var line lnEntry = na
+var line lnStop = na
+var line lnTp1 = na
+var line lnTp2 = na
+var label lbEntry = na
+var label lbStop = na
+var label lbTp1 = na
+var label lbTp2 = na
+
+if barstate.islast
+    if not na(lnEntry)
+        lnEntry.delete()
+        lnStop.delete()
+        lnTp1.delete()
+        lnTp2.delete()
+        lbEntry.delete()
+        lbStop.delete()
+        lbTp1.delete()
+        lbTp2.delete()
+        lnEntry := na
+    if showTradeDrawings and setupActive
+        int x1 = setupBar
+        int x2 = bar_index + 6
+        lnEntry := line.new(x1, setupEntry, x2, setupEntry, color = color.new(color.blue, 0), width = 2)
+        lnStop := line.new(x1, setupStop, x2, setupStop, color = color.new(color.red, 0), width = 2)
+        lnTp1 := line.new(x1, setupTp1, x2, setupTp1, color = color.new(color.green, 0), width = 1, style = line.style_dashed)
+        lnTp2 := line.new(x1, setupTp2, x2, setupTp2, color = color.new(color.lime, 0), width = 1, style = line.style_dashed)
+        lbEntry := label.new(x2, setupEntry, "Entry " + px(setupEntry), style = label.style_label_left, color = color.new(color.blue, 20), textcolor = color.white, size = size.small)
+        lbStop := label.new(x2, setupStop, "SL " + px(setupStop), style = label.style_label_left, color = color.new(color.red, 20), textcolor = color.white, size = size.small)
+        lbTp1 := label.new(x2, setupTp1, "TP1 " + px(setupTp1), style = label.style_label_left, color = color.new(color.green, 20), textcolor = color.white, size = size.small)
+        lbTp2 := label.new(x2, setupTp2, "TP2 " + px(setupTp2), style = label.style_label_left, color = color.new(color.lime, 30), textcolor = color.black, size = size.small)
+
+// -----------------------------------------------------------------------------
+// Info table
+// -----------------------------------------------------------------------------
+var table info = table.new(position.top_right, 2, 13, bgcolor = color.new(color.black, 20), border_width = 1)
+if showTable and barstate.islast
+    string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
+    string structTxt = bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed"
+    string setupTxt = setupActive ? (setupDir == 1 ? "Long" : "Short") : "None"
+    string scoreTxt = str.tostring(longBias ? longScore : shortBias ? shortScore : math.max(longScore, shortScore)) + " / " + str.tostring(needed)
+    table.cell(info, 0, 0, "Symbol", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 0, syminfo.ticker, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 1, "Session", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 1, sessionMode + (inSession ? " open" : " closed"), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 2, "VWAP", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 2, na(vwapValue) ? "n/a" : px(vwapValue), text_color = color.orange, text_size = size.small)
+    table.cell(info, 0, 3, "HTF VWAP", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 3, na(htfVwap) ? "n/a" : px(htfVwap), text_color = color.aqua, text_size = size.small)
+    table.cell(info, 0, 4, "Structure", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 4, structTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 5, "Bias", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 5, biasTxt, text_color = longBias ? color.teal : shortBias ? color.maroon : color.gray, text_size = size.small)
+    table.cell(info, 0, 6, "Confluence", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 6, scoreTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 7, "Setup", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 7, setupTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 8, "Entry", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 8, setupActive ? px(setupEntry) : "-", text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 9, "Stop", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 9, setupActive ? px(setupStop) : "-", text_color = color.red, text_size = size.small)
+    table.cell(info, 0, 10, "TP1", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 10, setupActive ? px(setupTp1) : "-", text_color = color.green, text_size = size.small)
+    table.cell(info, 0, 11, "TP2", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 11, setupActive ? px(setupTp2) : "-", text_color = color.lime, text_size = size.small)
+    table.cell(info, 0, 12, "Fib", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 12, na(taggedFibLevel) ? (fibUpImpulse ? "Up swing" : fibDownImpulse ? "Down swing" : "n/a") : str.tostring(taggedFibRatio) + " @ " + px(taggedFibLevel), text_color = color.fuchsia, text_size = size.small)
+
+bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
+
+alertcondition(longSignal, "Long setup", "Futures Confluence long setup on {{ticker}} {{interval}}")
+alertcondition(shortSignal, "Short setup", "Futures Confluence short setup on {{ticker}} {{interval}}")
+alertcondition(stopHitEvent, "Stop hit", "Futures Confluence stop hit on {{ticker}} {{interval}}")
+alertcondition(tp1HitEvent, "TP1 hit", "Futures Confluence TP1 hit on {{ticker}} {{interval}}")
+alertcondition(tp2HitEvent, "TP2 hit", "Futures Confluence TP2 hit on {{ticker}} {{interval}}")
+alertcondition(setupExpiredEvent, "Setup expired", "Futures Confluence setup expired on {{ticker}} {{interval}}")
