@@ -63,6 +63,7 @@ useHtfConf = input.bool(true, "Count higher-timeframe VWAP agreement", group = g
 useFibConf = input.bool(true, "Count Fib reaction", group = grpTrade)
 entryAtFvgMid = input.bool(false, "Recommend entry at FVG midpoint", group = grpTrade)
 stopBufferTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpTrade)
+maxStopAtr = input.float(1.0, "Maximum stop distance (ATR, 0 = off)", minval = 0.0, step = 0.1, group = grpTrade)
 tp1R = input.float(1.5, "TP1 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
 tp2R = input.float(2.5, "TP2 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
 useStructureTargets = input.bool(true, "Prefer structure targets over fixed R", group = grpTrade)
@@ -627,34 +628,32 @@ bool dayOk = not oneTradePerDay or not tradedToday
 // Trade levels
 // -----------------------------------------------------------------------------
 f_long_stop(float entryPx, float fvgBot, float srBot, float swing) =>
-    float invalid = entryPx
-    bool have = false
+    float invalid = na
     if not na(fvgBot)
         invalid := fvgBot
-        have := true
     if not na(srBot)
-        invalid := have ? math.min(invalid, srBot) : srBot
-        have := true
-    if not na(swing)
-        invalid := have ? math.min(invalid, swing) : swing
-        have := true
-    float raw = have ? invalid : entryPx - math.max(atrValue, tickSize * 8)
+        invalid := na(invalid) ? srBot : math.min(invalid, srBot)
+    if na(invalid) and not na(swing)
+        invalid := swing
+    float raw = na(invalid) ? entryPx - atrValue : invalid
     raw - stopBufferTicks * tickSize
 
 f_short_stop(float entryPx, float fvgTop, float srTop, float swing) =>
-    float invalid = entryPx
-    bool have = false
+    float invalid = na
     if not na(fvgTop)
         invalid := fvgTop
-        have := true
     if not na(srTop)
-        invalid := have ? math.max(invalid, srTop) : srTop
-        have := true
-    if not na(swing)
-        invalid := have ? math.max(invalid, swing) : swing
-        have := true
-    float raw = have ? invalid : entryPx + math.max(atrValue, tickSize * 8)
+        invalid := na(invalid) ? srTop : math.max(invalid, srTop)
+    if na(invalid) and not na(swing)
+        invalid := swing
+    float raw = na(invalid) ? entryPx + atrValue : invalid
     raw + stopBufferTicks * tickSize
+
+f_stop_ok(float entryPx, float stopPx, int dir) =>
+    float risk = dir == 1 ? entryPx - stopPx : stopPx - entryPx
+    bool beyond = dir == 1 ? stopPx < entryPx : stopPx > entryPx
+    bool withinCap = maxStopAtr <= 0 or risk <= atrValue * maxStopAtr
+    beyond and risk > tickSize and withinCap
 
 f_next_above(float entryPx, float minPx) =>
     float best = na
@@ -752,60 +751,62 @@ if longSignal
     if entryAtFvgMid and not na(taggedBullTop) and not na(taggedBullBot)
         entryPx := (taggedBullTop + taggedBullBot) * 0.5
     float stopPx = f_long_stop(entryPx, taggedBullBot, taggedSupBot, swingLow1)
-    if stopPx >= entryPx
-        stopPx := entryPx - math.max(atrValue, tickSize * 8) - stopBufferTicks * tickSize
-    float risk = entryPx - stopPx
-    float minTp1 = entryPx + tp1R * risk
-    float minTp2 = entryPx + tp2R * risk
-    float tp1Px = minTp1
-    float tp2Px = minTp2
-    if useStructureTargets
-        float structTp1 = f_next_above(entryPx, minTp1)
-        float structTp2 = f_next_above(entryPx, math.max(minTp2, nz(structTp1, minTp1) + tickSize))
-        tp1Px := na(structTp1) ? minTp1 : structTp1
-        tp2Px := na(structTp2) ? math.max(minTp2, tp1Px + risk) : structTp2
-    if tp2Px <= tp1Px
-        tp2Px := tp1Px + risk
-    setupActive := true
-    setupDir := 1
-    setupBar := bar_index
-    setupEntry := entryPx
-    setupStop := stopPx
-    setupTp1 := tp1Px
-    setupTp2 := tp2Px
-    tp1Hit := false
-    lastSignalBar := bar_index
-    tradedToday := true
+    if not f_stop_ok(entryPx, stopPx, 1)
+        longSignal := false
+    else
+        float risk = entryPx - stopPx
+        float minTp1 = entryPx + tp1R * risk
+        float minTp2 = entryPx + tp2R * risk
+        float tp1Px = minTp1
+        float tp2Px = minTp2
+        if useStructureTargets
+            float structTp1 = f_next_above(entryPx, minTp1)
+            float structTp2 = f_next_above(entryPx, math.max(minTp2, nz(structTp1, minTp1) + tickSize))
+            tp1Px := na(structTp1) ? minTp1 : structTp1
+            tp2Px := na(structTp2) ? math.max(minTp2, tp1Px + risk) : structTp2
+        if tp2Px <= tp1Px
+            tp2Px := tp1Px + risk
+        setupActive := true
+        setupDir := 1
+        setupBar := bar_index
+        setupEntry := entryPx
+        setupStop := stopPx
+        setupTp1 := tp1Px
+        setupTp2 := tp2Px
+        tp1Hit := false
+        lastSignalBar := bar_index
+        tradedToday := true
 
 if shortSignal
     float entryPx = close
     if entryAtFvgMid and not na(taggedBearTop) and not na(taggedBearBot)
         entryPx := (taggedBearTop + taggedBearBot) * 0.5
     float stopPx = f_short_stop(entryPx, taggedBearTop, taggedResTop, swingHigh1)
-    if stopPx <= entryPx
-        stopPx := entryPx + math.max(atrValue, tickSize * 8) + stopBufferTicks * tickSize
-    float risk = stopPx - entryPx
-    float minTp1 = entryPx - tp1R * risk
-    float minTp2 = entryPx - tp2R * risk
-    float tp1Px = minTp1
-    float tp2Px = minTp2
-    if useStructureTargets
-        float structTp1 = f_next_below(entryPx, minTp1)
-        float structTp2 = f_next_below(entryPx, math.min(minTp2, nz(structTp1, minTp1) - tickSize))
-        tp1Px := na(structTp1) ? minTp1 : structTp1
-        tp2Px := na(structTp2) ? math.min(minTp2, tp1Px - risk) : structTp2
-    if tp2Px >= tp1Px
-        tp2Px := tp1Px - risk
-    setupActive := true
-    setupDir := -1
-    setupBar := bar_index
-    setupEntry := entryPx
-    setupStop := stopPx
-    setupTp1 := tp1Px
-    setupTp2 := tp2Px
-    tp1Hit := false
-    lastSignalBar := bar_index
-    tradedToday := true
+    if not f_stop_ok(entryPx, stopPx, -1)
+        shortSignal := false
+    else
+        float risk = stopPx - entryPx
+        float minTp1 = entryPx - tp1R * risk
+        float minTp2 = entryPx - tp2R * risk
+        float tp1Px = minTp1
+        float tp2Px = minTp2
+        if useStructureTargets
+            float structTp1 = f_next_below(entryPx, minTp1)
+            float structTp2 = f_next_below(entryPx, math.min(minTp2, nz(structTp1, minTp1) - tickSize))
+            tp1Px := na(structTp1) ? minTp1 : structTp1
+            tp2Px := na(structTp2) ? math.min(minTp2, tp1Px - risk) : structTp2
+        if tp2Px >= tp1Px
+            tp2Px := tp1Px - risk
+        setupActive := true
+        setupDir := -1
+        setupBar := bar_index
+        setupEntry := entryPx
+        setupStop := stopPx
+        setupTp1 := tp1Px
+        setupTp2 := tp2Px
+        tp1Hit := false
+        lastSignalBar := bar_index
+        tradedToday := true
 
 // -----------------------------------------------------------------------------
 // Strategy orders
