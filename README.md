@@ -40,8 +40,9 @@ Keep overnight bars visible on the chart so the overnight high and low can form.
 | Dotted silver lines | Optional round numbers |
 | Yellow / orange / fuchsia / white Fib lines | Retracement of the latest confirmed swing; 0.618 is emphasized, 0.66 and 0.702 are white |
 | LONG / SHORT label | Confirmed confluence setup, with the score |
+| CHoCH / BOS label | Change of character or break of structure |
 | Blue / red / green lines | Recommended entry, stop, TP1, and TP2 |
-| Top-right table | Bias, structure, confluence count, overnight range, opening range, and active levels |
+| Top-right table | Bias, structure, last BOS / CHoCH, confluence count, overnight range, opening range, and active levels |
 
 Gray chart background marks bars outside the selected session.
 
@@ -50,15 +51,17 @@ Gray chart background marks bars outside the selected session.
 A long recommendation needs long bias and a bullish confirmation candle. A short recommendation needs short bias and a bearish confirmation candle.
 
 **Bias**
-- Long: structure is higher high plus higher low
-- Short: structure is lower high plus lower low
+- Long: bullish structure state after a bullish BOS or CHoCH, or higher high plus higher low before the first shift
+- Short: bearish structure state after a bearish BOS or CHoCH, or lower high plus lower low before the first shift
+- BOS means price closed through the latest swing in the direction of the current trend
+- CHoCH means price closed through the latest swing against the current trend, which marks a possible reversal
 - Session VWAP and higher-timeframe VWAP add confluence. They do not decide the trade direction by themselves
 
 **Confluences** (each can be turned off)
 - Price reacts at an open FVG in the trade direction
 - Price reacts at support or resistance, including session high/low, previous-day levels, overnight high/low, opening-range high/low, and optional round numbers
 - VWAP hold or reclaim for longs; VWAP reject or loss for shorts
-- Structure agrees with the trade
+- Structure agrees with the trade, including the current BOS / CHoCH trend state
 - Higher-timeframe VWAP agrees with the trade
 - Price reacts at a Fibonacci retracement of the latest swing
 
@@ -71,7 +74,7 @@ Default minimum is 4 confluences. If you disable some toggles, the script lowers
 - Higher-timeframe VWAP alignment is optional and off by default. Leave it off when that VWAP is far from price
 - Skip the lunch window, `1200-1330` America/New_York
 - Allow one recommended setup per session day
-- After that setup is stopped out, allow one opposite-direction setup the same session
+- After that setup is stopped out, or after an opposite CHoCH, allow one opposite-direction setup the same session
 
 These filters are meant to cut the chart down toward higher-quality ideas. Turn any of them off if a market is too quiet.
 
@@ -130,7 +133,7 @@ Backtest MNQ, MES, and MGC separately. A setting that is quiet on MES can be noi
 2. Confirm session VWAP, open FVGs, S/R zones, Fib levels, overnight high/low, and opening range draw.
 3. Confirm no LONG or SHORT label prints during the opening range or lunch window.
 4. Wait for a LONG or SHORT label and confirm Entry, SL, TP1, and TP2 print in the table.
-5. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, **Day setup** should show Reversal, and one opposite setup may print later in the same session.
+5. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, or an opposite CHoCH prints, **Day setup** should show Reversal, and one opposite setup may print later in the same session. The **Shift** row should show the latest BOS or CHoCH.
 6. Load the strategy on the same symbol and inputs, then run Strategy Tester.
 7. Repeat on MGC and MES after adjusting minimum FVG ticks if the chart is too busy or too empty.
 
