@@ -1,4 +1,4 @@
-# Futures Confluence Scripts
+# Futures Trading
 
 TradingView Pine Script v6 tools for mapping MGC, MNQ, and MES. The scripts draw session VWAP, fair value gaps, support/resistance, and Fibonacci retracement, then recommend an entry, stop, and two targets when enough of those confluences line up.
 
