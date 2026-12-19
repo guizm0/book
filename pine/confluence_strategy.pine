@@ -1,5 +1,5 @@
 //@version=6
-strategy("Futures Confluence Strategy", shorttitle = "FConf Strat", overlay = true, pyramiding = 0, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 2, commission_type = strategy.commission.cash_per_contract, commission_value = 0.62, slippage = 1, process_orders_on_close = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 500)
+strategy("Futures Confluence Strategy", shorttitle = "FConf Strat", overlay = true, pyramiding = 0, initial_capital = 25000, default_qty_type = strategy.fixed, default_qty_value = 2, commission_type = strategy.commission.cash_per_contract, commission_value = 0.62, slippage = 1, margin_long = 5, margin_short = 5, process_orders_on_close = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 500)
 
 // -----------------------------------------------------------------------------
 // Inputs
@@ -43,8 +43,18 @@ useFib500 = input.bool(true, "Include 0.500", group = grpFib)
 useFib618 = input.bool(true, "Include 0.618", group = grpFib)
 useFib786 = input.bool(false, "Include 0.786", group = grpFib)
 
+grpQuality = "Quality filters"
+showOvernight = input.bool(true, "Show overnight high / low", group = grpQuality)
+showOpenRange = input.bool(true, "Show opening range", group = grpQuality)
+orMinutes = input.int(30, "Opening range minutes", options = [15, 30, 60], group = grpQuality)
+waitForOpenRange = input.bool(true, "Wait for opening range to finish", group = grpQuality)
+requireLocation = input.bool(true, "Require FVG or S/R reaction", group = grpQuality)
+requireHtfAlign = input.bool(true, "Require higher-timeframe VWAP alignment", group = grpQuality)
+skipLunch = input.bool(true, "Skip lunch window (1200-1330 ET)", group = grpQuality)
+oneTradePerDay = input.bool(true, "One setup per session day", group = grpQuality)
+
 grpTrade = "Confluence and trades"
-minConfluences = input.int(3, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
+minConfluences = input.int(4, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
 useFvgConf = input.bool(true, "Count FVG reaction", group = grpTrade)
 useSrConf = input.bool(true, "Count S/R reaction", group = grpTrade)
 useVwapConf = input.bool(true, "Count VWAP hold / reclaim", group = grpTrade)
@@ -103,6 +113,15 @@ sessionStr = sessionMode == "RTH" ? "0930-1600" : sessionMode == "Globex" ? "180
 inSession = not na(time(timeframe.period, sessionStr, sessionTz))
 sessionStart = inSession and not inSession[1]
 sessionEnd = not inSession and inSession[1]
+inRth = not na(time(timeframe.period, "0930-1600", sessionTz))
+rthStart = inRth and not inRth[1]
+inOvernight = not na(time(timeframe.period, "1800-0930", sessionTz))
+overnightStart = inOvernight and not inOvernight[1]
+orStr = orMinutes == 15 ? "0930-0945" : orMinutes == 60 ? "0930-1030" : "0930-1000"
+inOpenRange = not na(time(timeframe.period, orStr, sessionTz))
+openRangeStart = inOpenRange and not inOpenRange[1]
+openRangeEnd = not inOpenRange and inOpenRange[1]
+inLunch = not na(time(timeframe.period, "1200-1330", sessionTz))
 
 px(float price) =>
     str.tostring(price, format.mintick)
@@ -173,6 +192,45 @@ plot(showSessionHL ? sessLow : na, "Session low", color = color.new(color.green,
 plot(showPrevDay ? pdHigh : na, "Prev day high", color = color.new(color.red, 20), style = plot.style_circles)
 plot(showPrevDay ? pdLow : na, "Prev day low", color = color.new(color.green, 20), style = plot.style_circles)
 plot(showPrevDay ? pdClose : na, "Prev day close", color = color.new(color.gray, 20), style = plot.style_circles)
+
+// -----------------------------------------------------------------------------
+// Overnight range and opening range
+// -----------------------------------------------------------------------------
+var float onHigh = na
+var float onLow = na
+var float onHighDay = na
+var float onLowDay = na
+var float orHigh = na
+var float orLow = na
+var bool orReady = false
+
+if overnightStart
+    onHigh := high
+    onLow := low
+else if inOvernight
+    onHigh := math.max(nz(onHigh, high), high)
+    onLow := math.min(nz(onLow, low), low)
+
+if rthStart
+    onHighDay := onHigh
+    onLowDay := onLow
+    orReady := false
+
+if openRangeStart
+    orHigh := high
+    orLow := low
+    orReady := false
+else if inOpenRange
+    orHigh := math.max(nz(orHigh, high), high)
+    orLow := math.min(nz(orLow, low), low)
+
+if openRangeEnd
+    orReady := true
+
+plot(showOvernight ? (inRth ? onHighDay : onHigh) : na, "Overnight high", color = color.new(color.orange, 15), style = plot.style_stepline, linewidth = 1)
+plot(showOvernight ? (inRth ? onLowDay : onLow) : na, "Overnight low", color = color.new(color.orange, 15), style = plot.style_stepline, linewidth = 1)
+plot(showOpenRange and (inOpenRange or orReady) ? orHigh : na, "Opening range high", color = color.new(color.blue, 20), style = plot.style_stepline, linewidth = 1)
+plot(showOpenRange and (inOpenRange or orReady) ? orLow : na, "Opening range low", color = color.new(color.blue, 20), style = plot.style_stepline, linewidth = 1)
 
 // -----------------------------------------------------------------------------
 // Structure from confirmed pivots
@@ -500,6 +558,22 @@ if showRound and roundStep > 0
         srLong := true
     if high >= nearestRound - zoneHalf and close <= nearestRound and close < open
         srShort := true
+if showOvernight and not na(onLowDay) and (low <= onLowDay + zoneHalf and close >= onLowDay or low < onLowDay and close > onLowDay)
+    srLong := true
+    taggedSupTop := onLowDay + zoneHalf
+    taggedSupBot := onLowDay - zoneHalf
+if showOvernight and not na(onHighDay) and (high >= onHighDay - zoneHalf and close <= onHighDay or high > onHighDay and close < onHighDay)
+    srShort := true
+    taggedResTop := onHighDay + zoneHalf
+    taggedResBot := onHighDay - zoneHalf
+if showOpenRange and orReady and not na(orLow) and (low <= orLow + zoneHalf and close >= orLow or close > orHigh and low <= orHigh + zoneHalf)
+    srLong := true
+    taggedSupTop := (close > orHigh ? orHigh : orLow) + zoneHalf
+    taggedSupBot := (close > orHigh ? orHigh : orLow) - zoneHalf
+if showOpenRange and orReady and not na(orHigh) and (high >= orHigh - zoneHalf and close <= orHigh or close < orLow and high >= orLow - zoneHalf)
+    srShort := true
+    taggedResTop := (close < orLow ? orLow : orHigh) + zoneHalf
+    taggedResBot := (close < orLow ? orLow : orHigh) - zoneHalf
 
 bool vwapLong = not na(vwapValue) and ((low <= vwapValue and close > vwapValue) or (close[1] < vwapValue[1] and close > vwapValue) or (close > vwapValue and low <= vwapValue + zoneHalf))
 bool vwapShort = not na(vwapValue) and ((high >= vwapValue and close < vwapValue) or (close[1] > vwapValue[1] and close < vwapValue) or (close < vwapValue and high >= vwapValue - zoneHalf))
@@ -538,6 +612,16 @@ int needed = math.min(minConfluences, math.max(enabledCount, 1))
 bool confirmLong = close > open and close >= low + (high - low) * 0.5
 bool confirmShort = close < open and close <= high - (high - low) * 0.5
 bool sessionOk = not tradeOnlyInSession or inSession
+bool orOk = not waitForOpenRange or not inRth or (orReady and not inOpenRange)
+bool lunchOk = not skipLunch or not inLunch
+bool htfGateLong = not requireHtfAlign or htfLong
+bool htfGateShort = not requireHtfAlign or htfShort
+bool locationLong = not requireLocation or fvgLong or srLong
+bool locationShort = not requireLocation or fvgShort or srShort
+var bool tradedToday = false
+if sessionStart
+    tradedToday := false
+bool dayOk = not oneTradePerDay or not tradedToday
 
 // -----------------------------------------------------------------------------
 // Trade levels
@@ -586,6 +670,10 @@ f_next_above(float entryPx, float minPx) =>
         best := na(best) ? sessHigh : math.min(best, sessHigh)
     if showPrevDay and not na(pdHigh) and pdHigh > entryPx and pdHigh >= minPx
         best := na(best) ? pdHigh : math.min(best, pdHigh)
+    if showOvernight and not na(onHighDay) and onHighDay > entryPx and onHighDay >= minPx
+        best := na(best) ? onHighDay : math.min(best, onHighDay)
+    if showOpenRange and orReady and not na(orHigh) and orHigh > entryPx and orHigh >= minPx
+        best := na(best) ? orHigh : math.min(best, orHigh)
     best
 
 f_next_below(float entryPx, float maxPx) =>
@@ -602,6 +690,10 @@ f_next_below(float entryPx, float maxPx) =>
         best := na(best) ? sessLow : math.max(best, sessLow)
     if showPrevDay and not na(pdLow) and pdLow < entryPx and pdLow <= maxPx
         best := na(best) ? pdLow : math.max(best, pdLow)
+    if showOvernight and not na(onLowDay) and onLowDay < entryPx and onLowDay <= maxPx
+        best := na(best) ? onLowDay : math.max(best, onLowDay)
+    if showOpenRange and orReady and not na(orLow) and orLow < entryPx and orLow <= maxPx
+        best := na(best) ? orLow : math.max(best, orLow)
     best
 
 var bool setupActive = false
@@ -649,10 +741,10 @@ if setupActive and barstate.isconfirmed
 bool longSignal = false
 bool shortSignal = false
 
-if barstate.isconfirmed and sessionOk and not setupActive and strategy.position_size == 0
-    if longBias and confirmLong and longScore >= needed
+if barstate.isconfirmed and sessionOk and orOk and lunchOk and dayOk and not setupActive and strategy.position_size == 0
+    if longBias and confirmLong and longScore >= needed and locationLong and htfGateLong
         longSignal := true
-    else if shortBias and confirmShort and shortScore >= needed
+    else if shortBias and confirmShort and shortScore >= needed and locationShort and htfGateShort
         shortSignal := true
 
 if longSignal
@@ -683,6 +775,7 @@ if longSignal
     setupTp2 := tp2Px
     tp1Hit := false
     lastSignalBar := bar_index
+    tradedToday := true
 
 if shortSignal
     float entryPx = close
@@ -712,6 +805,7 @@ if shortSignal
     setupTp2 := tp2Px
     tp1Hit := false
     lastSignalBar := bar_index
+    tradedToday := true
 
 // -----------------------------------------------------------------------------
 // Strategy orders
@@ -790,12 +884,15 @@ if barstate.islast
 // -----------------------------------------------------------------------------
 // Info table
 // -----------------------------------------------------------------------------
-var table info = table.new(position.top_right, 2, 14, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
     string structTxt = bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed"
     string setupTxt = setupActive ? (setupDir == 1 ? "Long" : "Short") : "None"
     string scoreTxt = str.tostring(longBias ? longScore : shortBias ? shortScore : math.max(longScore, shortScore)) + " / " + str.tostring(needed)
+    string orTxt = not orReady ? (inOpenRange ? "Building" : "Waiting") : px(orLow) + " – " + px(orHigh)
+    string onTxt = na(onLowDay) or na(onHighDay) ? "n/a" : px(onLowDay) + " – " + px(onHighDay)
+    string dayTxt = oneTradePerDay ? (tradedToday ? "Used" : "Available") : "Off"
     table.cell(info, 0, 0, "Symbol", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 0, syminfo.ticker, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 1, "Session", text_color = color.silver, text_size = size.small)
@@ -822,8 +919,14 @@ if showTable and barstate.islast
     table.cell(info, 1, 11, setupActive ? px(setupTp2) : "-", text_color = color.lime, text_size = size.small)
     table.cell(info, 0, 12, "Fib", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 12, na(taggedFibLevel) ? (fibUpImpulse ? "Up swing" : fibDownImpulse ? "Down swing" : "n/a") : str.tostring(taggedFibRatio) + " @ " + px(taggedFibLevel), text_color = color.fuchsia, text_size = size.small)
-    table.cell(info, 0, 13, "Position", text_color = color.silver, text_size = size.small)
-    table.cell(info, 1, 13, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 13, "Overnight", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 13, onTxt, text_color = color.orange, text_size = size.small)
+    table.cell(info, 0, 14, "Open range", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 14, orTxt, text_color = color.blue, text_size = size.small)
+    table.cell(info, 0, 15, "Day setup", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 15, dayTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 16, "Position", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 16, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
 
 bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
 
