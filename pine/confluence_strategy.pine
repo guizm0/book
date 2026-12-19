@@ -101,7 +101,7 @@ roundStep = roundStepOverride > 0 ? roundStepOverride : autoRoundStep
 
 sessionStr = sessionMode == "RTH" ? "0930-1600" : sessionMode == "Globex" ? "1800-1700" : customSession
 inSession = not na(time(timeframe.period, sessionStr, sessionTz))
-sessionStart = inSession and (na(inSession[1]) or not inSession[1])
+sessionStart = inSession and not inSession[1]
 sessionEnd = not inSession and inSession[1]
 
 px(float price) =>
