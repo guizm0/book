@@ -70,7 +70,8 @@ Default minimum is 4 confluences. If you disable some toggles, the script lowers
 **Quality filters**
 - Wait until the opening range finishes before a new RTH setup
 - Require a reaction at an FVG or S/R location, including overnight and opening-range levels
-- Allow a continuation setup when price holds beyond the opening range, overnight high/low, previous-day high/low, or prior session high/low
+- After a BOS or CHoCH, wait for a later bar before a new setup. The shift bar itself is not an entry
+- Allow a continuation setup only when price retests the opening range, overnight high/low, previous-day high/low, or prior session high/low and closes back beyond that level
 - Higher-timeframe VWAP alignment is optional and off by default. Leave it off when that VWAP is far from price
 - Skip the lunch window, `1200-1330` America/New_York
 - Allow one recommended setup per session day
@@ -132,10 +133,11 @@ Backtest MNQ, MES, and MGC separately. A setting that is quiet on MES can be noi
 1. Load the indicator on MNQ 5-minute with overnight bars visible.
 2. Confirm session VWAP, open FVGs, S/R zones, Fib levels, overnight high/low, and opening range draw.
 3. Confirm no LONG or SHORT label prints during the opening range or lunch window.
-4. Wait for a LONG or SHORT label and confirm Entry, SL, TP1, and TP2 print in the table.
-5. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, or an opposite CHoCH prints, **Day setup** should show Reversal, and one opposite setup may print later in the same session. The **Shift** row should show the latest BOS or CHoCH.
-6. Load the strategy on the same symbol and inputs, then run Strategy Tester.
-7. Repeat on MGC and MES after adjusting minimum FVG ticks if the chart is too busy or too empty.
+4. Wait for a BOS or CHoCH, then a later pullback into an FVG or S/R reaction. Confirm the LONG or SHORT label prints after that pullback, with Entry, SL, TP1, and TP2 in the table.
+5. In Strategy Tester, read **Total trades** together with the setup count. With 2 contracts, a stop before TP1 usually appears as two losing trades.
+6. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, or an opposite CHoCH prints, **Day setup** should show Reversal, and one opposite setup may print later in the same session. The **Shift** row should show the latest BOS or CHoCH.
+7. Load the strategy on the same symbol and inputs, then run Strategy Tester.
+8. Repeat on MGC and MES after adjusting minimum FVG ticks if the chart is too busy or too empty.
 
 ## Limits
 
