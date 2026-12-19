@@ -57,6 +57,7 @@ oneTradePerDay = input.bool(true, "One setup per session day", group = grpQualit
 allowReversal = input.bool(true, "Allow one opposite setup after a stop or opposite CHoCH", group = grpQuality)
 allowContinuation = input.bool(true, "Allow breakout / breakdown continuation", group = grpQuality)
 useShiftBias = input.bool(true, "Use BOS / CHoCH for bias", group = grpQuality)
+requirePullback = input.bool(true, "Enter only after a pullback following BOS / CHoCH", group = grpQuality)
 showShifts = input.bool(true, "Show BOS / CHoCH labels", group = grpQuality)
 
 grpTrade = "Confluence and trades"
@@ -263,6 +264,8 @@ var int trendState = 0
 var float breakHigh = na
 var float breakLow = na
 var string lastShift = "None"
+var int shiftBar = na
+var int shiftDir = 0
 bool chochBull = false
 bool chochBear = false
 bool bosBull = false
@@ -287,12 +290,16 @@ if barstate.isconfirmed
         lastShift := chochBull ? "CHoCH up" : "BOS up"
         trendState := 1
         breakHigh := na
+        shiftBar := bar_index
+        shiftDir := 1
     else if brokeLow
         chochBear := trendState == 1
         bosBear := not chochBear
         lastShift := chochBear ? "CHoCH down" : "BOS down"
         trendState := -1
         breakLow := na
+        shiftBar := bar_index
+        shiftDir := -1
 
 longBias = useShiftBias ? trendState == 1 : bullStruct
 shortBias = useShiftBias ? trendState == -1 : bearStruct
@@ -639,10 +646,10 @@ if showOpenRange and orReady and not na(orHigh) and (high >= orHigh - zoneHalf a
     taggedResTop := (close < orLow ? orLow : orHigh) + zoneHalf
     taggedResBot := (close < orLow ? orLow : orHigh) - zoneHalf
 
-bool brokeUp = (showOpenRange and orReady and not na(orHigh) and close > orHigh) or (showOvernight and not na(onHighDay) and close > onHighDay) or (showPrevDay and not na(pdHigh) and close > pdHigh) or (showSessionHL and not na(sessHigh[1]) and close > sessHigh[1])
-bool brokeDown = (showOpenRange and orReady and not na(orLow) and close < orLow) or (showOvernight and not na(onLowDay) and close < onLowDay) or (showPrevDay and not na(pdLow) and close < pdLow) or (showSessionHL and not na(sessLow[1]) and close < sessLow[1])
-bool contLong = allowContinuation and brokeUp
-bool contShort = allowContinuation and brokeDown
+bool retestUp = (showOpenRange and orReady and not na(orHigh) and close > orHigh and low <= orHigh + zoneHalf) or (showOvernight and not na(onHighDay) and close > onHighDay and low <= onHighDay + zoneHalf) or (showPrevDay and not na(pdHigh) and close > pdHigh and low <= pdHigh + zoneHalf) or (showSessionHL and not na(sessHigh[1]) and close > sessHigh[1] and low <= sessHigh[1] + zoneHalf)
+bool retestDown = (showOpenRange and orReady and not na(orLow) and close < orLow and high >= orLow - zoneHalf) or (showOvernight and not na(onLowDay) and close < onLowDay and high >= onLowDay - zoneHalf) or (showPrevDay and not na(pdLow) and close < pdLow and high >= pdLow - zoneHalf) or (showSessionHL and not na(sessLow[1]) and close < sessLow[1] and high >= sessLow[1] - zoneHalf)
+bool contLong = allowContinuation and retestUp
+bool contShort = allowContinuation and retestDown
 if contLong
     srLong := true
 if contShort
@@ -823,13 +830,15 @@ if tradedToday and ((daySetupDir == 1 and chochBear) or (daySetupDir == -1 and c
 
 bool reversalWindow = allowReversal and oneTradePerDay and tradedToday and (daySetupStopped or dayShiftAgainst) and not reversalUsed
 bool dayOk = not oneTradePerDay or not tradedToday or reversalWindow
+bool pullbackLong = not requirePullback or not useShiftBias or (shiftDir == 1 and not na(shiftBar) and bar_index > shiftBar)
+bool pullbackShort = not requirePullback or not useShiftBias or (shiftDir == -1 and not na(shiftBar) and bar_index > shiftBar)
 bool longSignal = false
 bool shortSignal = false
 
 if barstate.isconfirmed and sessionOk and orOk and lunchOk and dayOk and not setupActive
-    if longBias and confirmLong and longScore >= needed and locationLong and htfGateLong and (not reversalWindow or daySetupDir == -1)
+    if longBias and pullbackLong and confirmLong and longScore >= needed and locationLong and htfGateLong and (not reversalWindow or daySetupDir == -1)
         longSignal := true
-    else if shortBias and confirmShort and shortScore >= needed and locationShort and htfGateShort and (not reversalWindow or daySetupDir == 1)
+    else if shortBias and pullbackShort and confirmShort and shortScore >= needed and locationShort and htfGateShort and (not reversalWindow or daySetupDir == 1)
         shortSignal := true
 
 if longSignal
