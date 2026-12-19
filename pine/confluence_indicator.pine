@@ -41,6 +41,8 @@ useFib236 = input.bool(false, "Include 0.236", group = grpFib)
 useFib382 = input.bool(true, "Include 0.382", group = grpFib)
 useFib500 = input.bool(true, "Include 0.500", group = grpFib)
 useFib618 = input.bool(true, "Include 0.618", group = grpFib)
+useFib660 = input.bool(true, "Include 0.66", group = grpFib)
+useFib702 = input.bool(true, "Include 0.702", group = grpFib)
 useFib786 = input.bool(false, "Include 0.786", group = grpFib)
 
 grpQuality = "Quality filters"
@@ -276,6 +278,8 @@ fib236 = f_fib_px(0.236)
 fib382 = f_fib_px(0.382)
 fib500 = f_fib_px(0.500)
 fib618 = f_fib_px(0.618)
+fib660 = f_fib_px(0.66)
+fib702 = f_fib_px(0.702)
 fib786 = f_fib_px(0.786)
 
 float taggedFibLevel = na
@@ -299,6 +303,14 @@ if useFib618 and f_fib_hit_long(fib618)
     fibLong := true
     taggedFibLevel := fib618
     taggedFibRatio := 0.618
+if useFib660 and f_fib_hit_long(fib660)
+    fibLong := true
+    taggedFibLevel := fib660
+    taggedFibRatio := 0.66
+if useFib702 and f_fib_hit_long(fib702)
+    fibLong := true
+    taggedFibLevel := fib702
+    taggedFibRatio := 0.702
 if useFib786 and f_fib_hit_long(fib786)
     fibLong := true
     taggedFibLevel := fib786
@@ -319,6 +331,14 @@ if useFib618 and f_fib_hit_short(fib618)
     fibShort := true
     taggedFibLevel := fib618
     taggedFibRatio := 0.618
+if useFib660 and f_fib_hit_short(fib660)
+    fibShort := true
+    taggedFibLevel := fib660
+    taggedFibRatio := 0.66
+if useFib702 and f_fib_hit_short(fib702)
+    fibShort := true
+    taggedFibLevel := fib702
+    taggedFibRatio := 0.702
 if useFib786 and f_fib_hit_short(fib786)
     fibShort := true
     taggedFibLevel := fib786
@@ -354,6 +374,12 @@ if barstate.islast
         if useFib618
             fibLines.push(line.new(x1, fib618, x2, fib618, color = color.new(color.fuchsia, 0), width = 2))
             fibLabels.push(label.new(x2, fib618, "0.618 " + px(fib618), style = label.style_label_left, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny))
+        if useFib660
+            fibLines.push(line.new(x1, fib660, x2, fib660, color = color.new(color.teal, 10)))
+            fibLabels.push(label.new(x2, fib660, "0.66 " + px(fib660), style = label.style_label_left, color = color.new(color.teal, 30), textcolor = color.white, size = size.tiny))
+        if useFib702
+            fibLines.push(line.new(x1, fib702, x2, fib702, color = color.new(color.lime, 10)))
+            fibLabels.push(label.new(x2, fib702, "0.702 " + px(fib702), style = label.style_label_left, color = color.new(color.lime, 30), textcolor = color.black, size = size.tiny))
         if useFib786
             fibLines.push(line.new(x1, fib786, x2, fib786, color = color.new(color.purple, 10)))
             fibLabels.push(label.new(x2, fib786, "0.786 " + px(fib786), style = label.style_label_left, color = color.new(color.purple, 30), textcolor = color.white, size = size.tiny))
