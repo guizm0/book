@@ -67,10 +67,12 @@ entryAtFvgMid = input.bool(false, "Recommend entry at FVG midpoint", group = grp
 stopBufferTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpTrade)
 maxStopAtr = input.float(1.0, "Maximum stop distance (ATR, 0 = off)", minval = 0.0, step = 0.1, group = grpTrade)
 stopRiskUsd = input.float(100.0, "Stop risk (USD, 0 = structure only)", minval = 0.0, step = 5.0, group = grpTrade)
+tp1Points = input.float(50.0, "TP1 minimum points (0 = use R)", minval = 0.0, step = 1.0, group = grpTrade)
+tp2Points = input.float(100.0, "TP2 minimum points (0 = use R)", minval = 0.0, step = 1.0, group = grpTrade)
 tp1R = input.float(2.0, "TP1 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
 tp2R = input.float(3.0, "TP2 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
-useStructureTargets = input.bool(true, "Prefer structure targets over fixed R", group = grpTrade)
-maxSetupBars = input.int(40, "Setup max age (bars)", minval = 5, group = grpTrade)
+useStructureTargets = input.bool(true, "Prefer structure targets beyond the minimum", group = grpTrade)
+maxSetupBars = input.int(80, "Setup max age (bars)", minval = 5, group = grpTrade)
 tickOverride = input.float(0.0, "Tick size override (0 = auto)", minval = 0.0, step = 0.01, group = grpTrade)
 showTradeDrawings = input.bool(true, "Show entry / SL / TP drawings", group = grpTrade)
 showTable = input.bool(true, "Show info table", group = grpTrade)
@@ -800,17 +802,19 @@ if longSignal
         longSignal := false
     else
         float risk = entryPx - stopPx
-        float minTp1 = entryPx + tp1R * risk
-        float minTp2 = entryPx + tp2R * risk
+        float tp1Dist = tp1Points > 0.0 ? tp1Points : tp1R * risk
+        float tp2Dist = tp2Points > 0.0 ? tp2Points : tp2R * risk
+        float minTp1 = entryPx + tp1Dist
+        float minTp2 = entryPx + math.max(tp2Dist, tp1Dist + tickSize)
         float tp1Px = minTp1
         float tp2Px = minTp2
         if useStructureTargets
             float structTp1 = f_next_above(entryPx, minTp1)
             float structTp2 = f_next_above(entryPx, math.max(minTp2, nz(structTp1, minTp1) + tickSize))
             tp1Px := na(structTp1) ? minTp1 : structTp1
-            tp2Px := na(structTp2) ? math.max(minTp2, tp1Px + risk) : structTp2
+            tp2Px := na(structTp2) ? math.max(minTp2, tp1Px + tickSize) : structTp2
         if tp2Px <= tp1Px
-            tp2Px := tp1Px + risk
+            tp2Px := math.max(minTp2, tp1Px + tickSize)
         setupActive := true
         setupDir := 1
         setupBar := bar_index
@@ -832,17 +836,19 @@ if shortSignal
         shortSignal := false
     else
         float risk = stopPx - entryPx
-        float minTp1 = entryPx - tp1R * risk
-        float minTp2 = entryPx - tp2R * risk
+        float tp1Dist = tp1Points > 0.0 ? tp1Points : tp1R * risk
+        float tp2Dist = tp2Points > 0.0 ? tp2Points : tp2R * risk
+        float minTp1 = entryPx - tp1Dist
+        float minTp2 = entryPx - math.max(tp2Dist, tp1Dist + tickSize)
         float tp1Px = minTp1
         float tp2Px = minTp2
         if useStructureTargets
             float structTp1 = f_next_below(entryPx, minTp1)
             float structTp2 = f_next_below(entryPx, math.min(minTp2, nz(structTp1, minTp1) - tickSize))
             tp1Px := na(structTp1) ? minTp1 : structTp1
-            tp2Px := na(structTp2) ? math.min(minTp2, tp1Px - risk) : structTp2
+            tp2Px := na(structTp2) ? math.min(minTp2, tp1Px - tickSize) : structTp2
         if tp2Px >= tp1Px
-            tp2Px := tp1Px - risk
+            tp2Px := math.min(minTp2, tp1Px - tickSize)
         setupActive := true
         setupDir := -1
         setupBar := bar_index
