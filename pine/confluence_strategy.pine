@@ -54,8 +54,10 @@ requireLocation = input.bool(true, "Require FVG or S/R reaction", group = grpQua
 requireHtfAlign = input.bool(false, "Require higher-timeframe VWAP alignment", group = grpQuality)
 skipLunch = input.bool(true, "Skip lunch window (1200-1330 ET)", group = grpQuality)
 oneTradePerDay = input.bool(true, "One setup per session day", group = grpQuality)
-allowReversal = input.bool(true, "Allow one opposite setup after a stop", group = grpQuality)
+allowReversal = input.bool(true, "Allow one opposite setup after a stop or opposite CHoCH", group = grpQuality)
 allowContinuation = input.bool(true, "Allow breakout / breakdown continuation", group = grpQuality)
+useShiftBias = input.bool(true, "Use BOS / CHoCH for bias", group = grpQuality)
+showShifts = input.bool(true, "Show BOS / CHoCH labels", group = grpQuality)
 
 grpTrade = "Confluence and trades"
 minConfluences = input.int(4, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
@@ -263,8 +265,46 @@ if not na(pl)
 
 bullStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 > swingHigh2 and swingLow1 > swingLow2
 bearStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 < swingHigh2 and swingLow1 < swingLow2
-longBias = bullStruct
-shortBias = bearStruct
+
+var int trendState = 0
+var float breakHigh = na
+var float breakLow = na
+var string lastShift = "None"
+bool chochBull = false
+bool chochBear = false
+bool bosBull = false
+bool bosBear = false
+
+if not na(ph)
+    breakHigh := ph
+if not na(pl)
+    breakLow := pl
+if trendState == 0
+    trendState := bullStruct ? 1 : bearStruct ? -1 : 0
+
+if barstate.isconfirmed
+    bool brokeHigh = not na(breakHigh) and close > breakHigh
+    bool brokeLow = not na(breakLow) and close < breakLow
+    if brokeHigh and brokeLow
+        brokeHigh := close >= open
+        brokeLow := not brokeHigh
+    if brokeHigh
+        chochBull := trendState == -1
+        bosBull := not chochBull
+        lastShift := chochBull ? "CHoCH up" : "BOS up"
+        trendState := 1
+        breakHigh := na
+    else if brokeLow
+        chochBear := trendState == 1
+        bosBear := not chochBear
+        lastShift := chochBear ? "CHoCH down" : "BOS down"
+        trendState := -1
+        breakLow := na
+
+longBias = useShiftBias ? trendState == 1 : bullStruct
+shortBias = useShiftBias ? trendState == -1 : bearStruct
+bool bullMomentum = useShiftBias ? trendState == 1 : bullStruct
+bool bearMomentum = useShiftBias ? trendState == -1 : bearStruct
 
 // -----------------------------------------------------------------------------
 // Fibonacci retracement from the latest confirmed swing
@@ -637,8 +677,8 @@ if useVwapConf
     shortScore += vwapShort ? 1 : 0
 if useStructConf
     enabledCount += 1
-    longScore += bullStruct ? 1 : 0
-    shortScore += bearStruct ? 1 : 0
+    longScore += bullMomentum ? 1 : 0
+    shortScore += bearMomentum ? 1 : 0
 if useHtfConf and useHtfVwap
     enabledCount += 1
     longScore += htfLong ? 1 : 0
@@ -662,11 +702,13 @@ var bool tradedToday = false
 var int daySetupDir = 0
 var bool daySetupStopped = false
 var bool reversalUsed = false
+var bool dayShiftAgainst = false
 if sessionStart
     tradedToday := false
     daySetupDir := 0
     daySetupStopped := false
     reversalUsed := false
+    dayShiftAgainst := false
 
 // -----------------------------------------------------------------------------
 // Trade levels
@@ -783,8 +825,10 @@ if setupActive and barstate.isconfirmed
 
 if stopHitEvent
     daySetupStopped := true
+if tradedToday and ((daySetupDir == 1 and chochBear) or (daySetupDir == -1 and chochBull))
+    dayShiftAgainst := true
 
-bool reversalWindow = allowReversal and oneTradePerDay and tradedToday and daySetupStopped and not reversalUsed
+bool reversalWindow = allowReversal and oneTradePerDay and tradedToday and (daySetupStopped or dayShiftAgainst) and not reversalUsed
 bool dayOk = not oneTradePerDay or not tradedToday or reversalWindow
 bool longSignal = false
 bool shortSignal = false
@@ -905,6 +949,15 @@ if setupExpiredEvent or stopHitEvent or tp2HitEvent
 // -----------------------------------------------------------------------------
 // Signal labels and active trade drawings
 // -----------------------------------------------------------------------------
+var array<label> shiftLabels = array.new_label()
+if showShifts and (chochBull or chochBear or bosBull or bosBear)
+    string shiftTxt = chochBull ? "CHoCH" : chochBear ? "CHoCH" : "BOS"
+    bool shiftUp = chochBull or bosBull
+    label shiftLb = label.new(bar_index, shiftUp ? low : high, shiftTxt, style = shiftUp ? label.style_label_up : label.style_label_down, color = chochBull or chochBear ? color.new(color.orange, 10) : color.new(color.teal, 20), textcolor = color.white, size = size.tiny)
+    shiftLabels.push(shiftLb)
+    if shiftLabels.size() > 40
+        label.delete(shiftLabels.shift())
+
 var array<label> sigLabels = array.new_label()
 if longSignal or shortSignal
     string txt = longSignal ? "LONG " + str.tostring(longScore) : "SHORT " + str.tostring(shortScore)
@@ -948,10 +1001,10 @@ if barstate.islast
 // -----------------------------------------------------------------------------
 // Info table
 // -----------------------------------------------------------------------------
-var table info = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 18, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
-    string structTxt = bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed"
+    string structTxt = (bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed") + " | " + lastShift
     string setupTxt = setupActive ? (setupDir == 1 ? "Long" : "Short") : "None"
     string scoreTxt = str.tostring(longBias ? longScore : shortBias ? shortScore : math.max(longScore, shortScore)) + " / " + str.tostring(needed)
     string orTxt = not orReady ? (inOpenRange ? "Building" : "Waiting") : px(orLow) + " – " + px(orHigh)
@@ -989,8 +1042,10 @@ if showTable and barstate.islast
     table.cell(info, 1, 14, orTxt, text_color = color.blue, text_size = size.small)
     table.cell(info, 0, 15, "Day setup", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 15, dayTxt, text_color = color.white, text_size = size.small)
-    table.cell(info, 0, 16, "Position", text_color = color.silver, text_size = size.small)
-    table.cell(info, 1, 16, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 16, "Shift", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 16, lastShift, text_color = color.orange, text_size = size.small)
+    table.cell(info, 0, 17, "Position", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 17, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
 
 bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
 
