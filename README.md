@@ -66,11 +66,13 @@ Default minimum is 4 confluences. If you disable some toggles, the script lowers
 **Quality filters** (on by default)
 - Wait until the opening range finishes before a new RTH setup
 - Require a reaction at an FVG or S/R location, including overnight and opening-range levels
+- Allow a continuation setup when price holds beyond session VWAP and beyond the opening range, overnight high/low, previous-day high/low, or prior session high/low
 - Require higher-timeframe VWAP alignment: longs above it, shorts below it
 - Skip the lunch window, `1200-1330` America/New_York
 - Allow one recommended setup per session day
+- After that setup is stopped out, allow one opposite-direction setup the same session
 
-These filters are meant to cut the chart down toward one higher-quality idea per day. Turn any of them off if a market is too quiet.
+These filters are meant to cut the chart down toward higher-quality ideas. Turn any of them off if a market is too quiet.
 
 **Fibonacci**
 - Anchored to the latest confirmed pivot high and pivot low
@@ -127,7 +129,7 @@ Backtest MNQ, MES, and MGC separately. A setting that is quiet on MES can be noi
 2. Confirm session VWAP, open FVGs, S/R zones, Fib levels, overnight high/low, and opening range draw.
 3. Confirm no LONG or SHORT label prints during the opening range or lunch window.
 4. Wait for a LONG or SHORT label and confirm Entry, SL, TP1, and TP2 print in the table.
-5. Confirm the table marks **Day setup** as Used after that label, and that no second setup prints the same session.
+5. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, **Day setup** should show Reversal, and one opposite setup may print later in the same session.
 6. Load the strategy on the same symbol and inputs, then run Strategy Tester.
 7. Repeat on MGC and MES after adjusting minimum FVG ticks if the chart is too busy or too empty.
 
