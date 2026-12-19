@@ -81,7 +81,7 @@ These filters are meant to cut the chart down toward one higher-quality idea per
 
 **Levels**
 - Entry: confirmation close, or the tagged FVG midpoint if that input is on
-- Stop: beyond the FVG, zone, overnight level, opening-range level, or swing that invalidates the idea, plus a tick buffer
+- Stop: beyond the tagged FVG or S/R zone that justified the entry, plus a tick buffer. The latest swing is used only when no FVG or zone was tagged. A setup is skipped if that stop is wider than 1× ATR(14)
 - TP1 / TP2: next opposing FVG, S/R, overnight level, or opening-range level that still pays at least 1.5R / 2.5R; otherwise the fixed R fallback
 
 Only one recommended setup stays active at a time. It ends at stop, TP2, session flatten (strategy), or the max-age input. With **One setup per session day** on, a finished setup does not free the chart for a second recommendation that same session.
@@ -106,6 +106,7 @@ Session choices:
 ## Strategy tester notes
 
 - Default size is 2 contracts so TP1 can scale out 50% and TP2 can take the rest. Set **Contracts** to `1` if you trade one micro, and set **TP1 exit percent** to `100` if you do not want a partial exit
+- Stops sit beyond the entry FVG or zone. Set **Maximum stop distance** to `0` to allow wider stops, or raise it above `1.0` if too many setups are skipped
 - Default starting capital is `$25,000`
 - Default leverage is 20× (`margin_long` / `margin_short` = 5). In **Properties**, that shows as **Long leverage** and **Short leverage**. Leave those at `20` for a `$25,000` micro backtest. Do not enter `0`; TradingView rejects that value
 - Default commission is `$0.62` per contract per side; default slippage is 1 tick
