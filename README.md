@@ -50,8 +50,9 @@ Gray chart background marks bars outside the selected session.
 A long recommendation needs long bias and a bullish confirmation candle. A short recommendation needs short bias and a bearish confirmation candle.
 
 **Bias**
-- Long: close above session VWAP, and structure is higher high plus higher low
-- Short: close below session VWAP, and structure is lower high plus lower low
+- Long: structure is higher high plus higher low
+- Short: structure is lower high plus lower low
+- Session VWAP and higher-timeframe VWAP add confluence. They do not decide the trade direction by themselves
 
 **Confluences** (each can be turned off)
 - Price reacts at an open FVG in the trade direction
@@ -63,11 +64,11 @@ A long recommendation needs long bias and a bullish confirmation candle. A short
 
 Default minimum is 4 confluences. If you disable some toggles, the script lowers the required count so it never asks for more confluences than are enabled.
 
-**Quality filters** (on by default)
+**Quality filters**
 - Wait until the opening range finishes before a new RTH setup
 - Require a reaction at an FVG or S/R location, including overnight and opening-range levels
-- Allow a continuation setup when price holds beyond session VWAP and beyond the opening range, overnight high/low, previous-day high/low, or prior session high/low
-- Require higher-timeframe VWAP alignment: longs above it, shorts below it
+- Allow a continuation setup when price holds beyond the opening range, overnight high/low, previous-day high/low, or prior session high/low
+- Higher-timeframe VWAP alignment is optional and off by default. Leave it off when that VWAP is far from price
 - Skip the lunch window, `1200-1330` America/New_York
 - Allow one recommended setup per session day
 - After that setup is stopped out, allow one opposite-direction setup the same session

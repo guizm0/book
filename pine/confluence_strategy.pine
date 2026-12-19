@@ -51,11 +51,11 @@ showOpenRange = input.bool(true, "Show opening range", group = grpQuality)
 orMinutes = input.int(30, "Opening range minutes", options = [15, 30, 60], group = grpQuality)
 waitForOpenRange = input.bool(true, "Wait for opening range to finish", group = grpQuality)
 requireLocation = input.bool(true, "Require FVG or S/R reaction", group = grpQuality)
-requireHtfAlign = input.bool(true, "Require higher-timeframe VWAP alignment", group = grpQuality)
+requireHtfAlign = input.bool(false, "Require higher-timeframe VWAP alignment", group = grpQuality)
 skipLunch = input.bool(true, "Skip lunch window (1200-1330 ET)", group = grpQuality)
 oneTradePerDay = input.bool(true, "One setup per session day", group = grpQuality)
 allowReversal = input.bool(true, "Allow one opposite setup after a stop", group = grpQuality)
-allowContinuation = input.bool(true, "Allow VWAP breakout / breakdown continuation", group = grpQuality)
+allowContinuation = input.bool(true, "Allow breakout / breakdown continuation", group = grpQuality)
 
 grpTrade = "Confluence and trades"
 minConfluences = input.int(4, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
@@ -263,8 +263,8 @@ if not na(pl)
 
 bullStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 > swingHigh2 and swingLow1 > swingLow2
 bearStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 < swingHigh2 and swingLow1 < swingLow2
-longBias = not na(vwapValue) and close > vwapValue and bullStruct
-shortBias = not na(vwapValue) and close < vwapValue and bearStruct
+longBias = bullStruct
+shortBias = bearStruct
 
 // -----------------------------------------------------------------------------
 // Fibonacci retracement from the latest confirmed swing
@@ -608,8 +608,8 @@ if showOpenRange and orReady and not na(orHigh) and (high >= orHigh - zoneHalf a
 
 bool brokeUp = (showOpenRange and orReady and not na(orHigh) and close > orHigh) or (showOvernight and not na(onHighDay) and close > onHighDay) or (showPrevDay and not na(pdHigh) and close > pdHigh) or (showSessionHL and not na(sessHigh[1]) and close > sessHigh[1])
 bool brokeDown = (showOpenRange and orReady and not na(orLow) and close < orLow) or (showOvernight and not na(onLowDay) and close < onLowDay) or (showPrevDay and not na(pdLow) and close < pdLow) or (showSessionHL and not na(sessLow[1]) and close < sessLow[1])
-bool contLong = allowContinuation and not na(vwapValue) and close > vwapValue and brokeUp
-bool contShort = allowContinuation and not na(vwapValue) and close < vwapValue and brokeDown
+bool contLong = allowContinuation and brokeUp
+bool contShort = allowContinuation and brokeDown
 if contLong
     srLong := true
 if contShort
