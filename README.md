@@ -38,7 +38,7 @@ Keep overnight bars visible on the chart so the overnight high and low can form.
 | Orange step lines | Overnight high / low (`1800-0930` America/New_York) |
 | Blue step lines | Opening range high / low (default first 30 minutes of RTH) |
 | Dotted silver lines | Optional round numbers |
-| Yellow / orange / fuchsia / teal / lime Fib lines | Retracement of the latest confirmed swing; 0.618 is emphasized |
+| Yellow / orange / fuchsia / white Fib lines | Retracement of the latest confirmed swing; 0.618 is emphasized, 0.66 and 0.702 are white |
 | LONG / SHORT label | Confirmed confluence setup, with the score |
 | Blue / red / green lines | Recommended entry, stop, TP1, and TP2 |
 | Top-right table | Bias, structure, confluence count, overnight range, opening range, and active levels |

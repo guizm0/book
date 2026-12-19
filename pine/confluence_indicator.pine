@@ -375,11 +375,11 @@ if barstate.islast
             fibLines.push(line.new(x1, fib618, x2, fib618, color = color.new(color.fuchsia, 0), width = 2))
             fibLabels.push(label.new(x2, fib618, "0.618 " + px(fib618), style = label.style_label_left, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny))
         if useFib660
-            fibLines.push(line.new(x1, fib660, x2, fib660, color = color.new(color.teal, 10)))
-            fibLabels.push(label.new(x2, fib660, "0.66 " + px(fib660), style = label.style_label_left, color = color.new(color.teal, 30), textcolor = color.white, size = size.tiny))
+            fibLines.push(line.new(x1, fib660, x2, fib660, color = color.new(color.white, 0)))
+            fibLabels.push(label.new(x2, fib660, "0.66 " + px(fib660), style = label.style_label_left, color = color.new(color.white, 20), textcolor = color.black, size = size.tiny))
         if useFib702
-            fibLines.push(line.new(x1, fib702, x2, fib702, color = color.new(color.lime, 10)))
-            fibLabels.push(label.new(x2, fib702, "0.702 " + px(fib702), style = label.style_label_left, color = color.new(color.lime, 30), textcolor = color.black, size = size.tiny))
+            fibLines.push(line.new(x1, fib702, x2, fib702, color = color.new(color.white, 0)))
+            fibLabels.push(label.new(x2, fib702, "0.702 " + px(fib702), style = label.style_label_left, color = color.new(color.white, 20), textcolor = color.black, size = size.tiny))
         if useFib786
             fibLines.push(line.new(x1, fib786, x2, fib786, color = color.new(color.purple, 10)))
             fibLabels.push(label.new(x2, fib786, "0.786 " + px(fib786), style = label.style_label_left, color = color.new(color.purple, 30), textcolor = color.white, size = size.tiny))
