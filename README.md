@@ -1,6 +1,6 @@
 # Futures Confluence Scripts
 
-TradingView Pine Script v6 tools for mapping MGC, MNQ, and MES. The scripts draw session VWAP, fair value gaps, and support/resistance, then recommend an entry, stop, and two targets when enough of those confluences line up.
+TradingView Pine Script v6 tools for mapping MGC, MNQ, and MES. The scripts draw session VWAP, fair value gaps, support/resistance, and Fibonacci retracement, then recommend an entry, stop, and two targets when enough of those confluences line up.
 
 These scripts do not place broker orders. They are chart tools for review and alerts. They are not financial advice.
 
@@ -34,6 +34,7 @@ The indicator can fire alerts for a new long setup, a new short setup, stop hit,
 | Green / red step lines | Session low / high |
 | Circles | Previous day high, low, and close |
 | Dotted silver lines | Optional round numbers |
+| Yellow / orange / fuchsia Fib lines | Retracement of the latest confirmed swing; 0.618 is emphasized |
 | LONG / SHORT label | Confirmed confluence setup, with the score |
 | Blue / red / green lines | Recommended entry, stop, TP1, and TP2 |
 | Top-right table | Bias, structure, confluence count, and active levels |
@@ -54,8 +55,16 @@ A long recommendation needs long bias and a bullish confirmation candle. A short
 - VWAP hold or reclaim for longs; VWAP reject or loss for shorts
 - Structure agrees with the trade
 - Higher-timeframe VWAP agrees with the trade
+- Price reacts at a Fibonacci retracement of the latest swing
 
 Default minimum is 3 confluences. If you disable some toggles, the script lowers the required count so it never asks for more confluences than are enabled.
+
+**Fibonacci**
+- Anchored to the latest confirmed pivot high and pivot low
+- Up swing: retracement is measured down from the swing high; a long counts when price tags an enabled level and closes back above it
+- Down swing: retracement is measured up from the swing low; a short counts when price tags an enabled level and closes back below it
+- Default levels are 0.382, 0.500, and 0.618; 0.236 and 0.786 are optional
+- Reaction tolerance defaults to 4 ticks
 
 **Levels**
 - Entry: confirmation close, or the tagged FVG midpoint if that input is on
@@ -96,7 +105,7 @@ Backtest MNQ, MES, and MGC separately. A setting that is quiet on MES can be noi
 ## Manual check
 
 1. Load the indicator on MNQ 5-minute.
-2. Confirm session VWAP, open FVGs, and S/R zones draw.
+2. Confirm session VWAP, open FVGs, S/R zones, and Fib levels draw.
 3. Wait for a LONG or SHORT label and confirm Entry, SL, TP1, and TP2 print in the table.
 4. Load the strategy on the same symbol and inputs, then run Strategy Tester.
 5. Repeat on MGC and MES after adjusting minimum FVG ticks if the chart is too busy or too empty.

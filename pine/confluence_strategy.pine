@@ -34,13 +34,23 @@ showPrevDay = input.bool(true, "Show previous day high / low / close", group = g
 showRound = input.bool(false, "Show round numbers", group = grpSr)
 roundStepOverride = input.float(0.0, "Round-number step (0 = auto)", minval = 0.0, step = 0.1, group = grpSr)
 
+grpFib = "Fibonacci retracement"
+showFib = input.bool(true, "Show Fib retracement", group = grpFib)
+fibTolTicks = input.int(4, "Fib reaction tolerance (ticks)", minval = 1, group = grpFib)
+useFib236 = input.bool(false, "Include 0.236", group = grpFib)
+useFib382 = input.bool(true, "Include 0.382", group = grpFib)
+useFib500 = input.bool(true, "Include 0.500", group = grpFib)
+useFib618 = input.bool(true, "Include 0.618", group = grpFib)
+useFib786 = input.bool(false, "Include 0.786", group = grpFib)
+
 grpTrade = "Confluence and trades"
-minConfluences = input.int(3, "Minimum confluences", minval = 1, maxval = 5, group = grpTrade)
+minConfluences = input.int(3, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
 useFvgConf = input.bool(true, "Count FVG reaction", group = grpTrade)
 useSrConf = input.bool(true, "Count S/R reaction", group = grpTrade)
 useVwapConf = input.bool(true, "Count VWAP hold / reclaim", group = grpTrade)
 useStructConf = input.bool(true, "Count structure agreement", group = grpTrade)
 useHtfConf = input.bool(true, "Count higher-timeframe VWAP agreement", group = grpTrade)
+useFibConf = input.bool(true, "Count Fib reaction", group = grpTrade)
 entryAtFvgMid = input.bool(false, "Recommend entry at FVG midpoint", group = grpTrade)
 stopBufferTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpTrade)
 tp1R = input.float(1.5, "TP1 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
@@ -174,18 +184,127 @@ var float swingHigh1 = na
 var float swingHigh2 = na
 var float swingLow1 = na
 var float swingLow2 = na
+var int swingHighBar = na
+var int swingLowBar = na
 
 if not na(ph)
     swingHigh2 := swingHigh1
     swingHigh1 := ph
+    swingHighBar := bar_index - pivotRight
 if not na(pl)
     swingLow2 := swingLow1
     swingLow1 := pl
+    swingLowBar := bar_index - pivotRight
 
 bullStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 > swingHigh2 and swingLow1 > swingLow2
 bearStruct = not na(swingHigh1) and not na(swingHigh2) and not na(swingLow1) and not na(swingLow2) and swingHigh1 < swingHigh2 and swingLow1 < swingLow2
 longBias = not na(vwapValue) and close > vwapValue and bullStruct
 shortBias = not na(vwapValue) and close < vwapValue and bearStruct
+
+// -----------------------------------------------------------------------------
+// Fibonacci retracement from the latest confirmed swing
+// -----------------------------------------------------------------------------
+fibRangeOk = not na(swingHigh1) and not na(swingLow1) and not na(swingHighBar) and not na(swingLowBar) and swingHigh1 > swingLow1
+fibUpImpulse = fibRangeOk and swingHighBar > swingLowBar
+fibDownImpulse = fibRangeOk and swingLowBar > swingHighBar
+fibSpan = fibRangeOk ? swingHigh1 - swingLow1 : na
+fibTol = fibTolTicks * tickSize
+fibStartBar = fibUpImpulse ? swingLowBar : fibDownImpulse ? swingHighBar : na
+
+f_fib_px(float ratio) =>
+    not fibRangeOk ? na : fibUpImpulse ? swingHigh1 - ratio * fibSpan : fibDownImpulse ? swingLow1 + ratio * fibSpan : na
+
+f_fib_hit_long(float level) =>
+    fibUpImpulse and not na(level) and low <= level + fibTol and close >= level - fibTol and close > open
+
+f_fib_hit_short(float level) =>
+    fibDownImpulse and not na(level) and high >= level - fibTol and close <= level + fibTol and close < open
+
+fib236 = f_fib_px(0.236)
+fib382 = f_fib_px(0.382)
+fib500 = f_fib_px(0.500)
+fib618 = f_fib_px(0.618)
+fib786 = f_fib_px(0.786)
+
+float taggedFibLevel = na
+float taggedFibRatio = na
+bool fibLong = false
+bool fibShort = false
+
+if useFib236 and f_fib_hit_long(fib236)
+    fibLong := true
+    taggedFibLevel := fib236
+    taggedFibRatio := 0.236
+if useFib382 and f_fib_hit_long(fib382)
+    fibLong := true
+    taggedFibLevel := fib382
+    taggedFibRatio := 0.382
+if useFib500 and f_fib_hit_long(fib500)
+    fibLong := true
+    taggedFibLevel := fib500
+    taggedFibRatio := 0.500
+if useFib618 and f_fib_hit_long(fib618)
+    fibLong := true
+    taggedFibLevel := fib618
+    taggedFibRatio := 0.618
+if useFib786 and f_fib_hit_long(fib786)
+    fibLong := true
+    taggedFibLevel := fib786
+    taggedFibRatio := 0.786
+if useFib236 and f_fib_hit_short(fib236)
+    fibShort := true
+    taggedFibLevel := fib236
+    taggedFibRatio := 0.236
+if useFib382 and f_fib_hit_short(fib382)
+    fibShort := true
+    taggedFibLevel := fib382
+    taggedFibRatio := 0.382
+if useFib500 and f_fib_hit_short(fib500)
+    fibShort := true
+    taggedFibLevel := fib500
+    taggedFibRatio := 0.500
+if useFib618 and f_fib_hit_short(fib618)
+    fibShort := true
+    taggedFibLevel := fib618
+    taggedFibRatio := 0.618
+if useFib786 and f_fib_hit_short(fib786)
+    fibShort := true
+    taggedFibLevel := fib786
+    taggedFibRatio := 0.786
+
+var array<line> fibLines = array.new_line()
+var array<label> fibLabels = array.new_label()
+if barstate.islast
+    if fibLines.size() > 0
+        for i = 0 to fibLines.size() - 1
+            fibLines.get(i).delete()
+        fibLines.clear()
+    if fibLabels.size() > 0
+        for i = 0 to fibLabels.size() - 1
+            fibLabels.get(i).delete()
+        fibLabels.clear()
+    if showFib and fibRangeOk and not na(fibStartBar)
+        int x1 = math.max(fibStartBar, 0)
+        int x2 = bar_index + 8
+        fibLines.push(line.new(x1, swingLow1, x2, swingLow1, color = color.new(color.gray, 30), style = line.style_dotted))
+        fibLines.push(line.new(x1, swingHigh1, x2, swingHigh1, color = color.new(color.gray, 30), style = line.style_dotted))
+        fibLabels.push(label.new(x2, swingLow1, "Fib 0 / 1", style = label.style_label_left, color = color.new(color.gray, 70), textcolor = color.white, size = size.tiny))
+        fibLabels.push(label.new(x2, swingHigh1, "Fib 1 / 0", style = label.style_label_left, color = color.new(color.gray, 70), textcolor = color.white, size = size.tiny))
+        if useFib236
+            fibLines.push(line.new(x1, fib236, x2, fib236, color = color.new(color.yellow, 20)))
+            fibLabels.push(label.new(x2, fib236, "0.236 " + px(fib236), style = label.style_label_left, color = color.new(color.yellow, 40), textcolor = color.black, size = size.tiny))
+        if useFib382
+            fibLines.push(line.new(x1, fib382, x2, fib382, color = color.new(color.yellow, 10)))
+            fibLabels.push(label.new(x2, fib382, "0.382 " + px(fib382), style = label.style_label_left, color = color.new(color.yellow, 30), textcolor = color.black, size = size.tiny))
+        if useFib500
+            fibLines.push(line.new(x1, fib500, x2, fib500, color = color.new(color.orange, 10)))
+            fibLabels.push(label.new(x2, fib500, "0.500 " + px(fib500), style = label.style_label_left, color = color.new(color.orange, 30), textcolor = color.white, size = size.tiny))
+        if useFib618
+            fibLines.push(line.new(x1, fib618, x2, fib618, color = color.new(color.fuchsia, 0), width = 2))
+            fibLabels.push(label.new(x2, fib618, "0.618 " + px(fib618), style = label.style_label_left, color = color.new(color.fuchsia, 20), textcolor = color.white, size = size.tiny))
+        if useFib786
+            fibLines.push(line.new(x1, fib786, x2, fib786, color = color.new(color.purple, 10)))
+            fibLabels.push(label.new(x2, fib786, "0.786 " + px(fib786), style = label.style_label_left, color = color.new(color.purple, 30), textcolor = color.white, size = size.tiny))
 
 // -----------------------------------------------------------------------------
 // Fair value gaps
@@ -410,6 +529,10 @@ if useHtfConf and useHtfVwap
     enabledCount += 1
     longScore += htfLong ? 1 : 0
     shortScore += htfShort ? 1 : 0
+if useFibConf
+    enabledCount += 1
+    longScore += fibLong ? 1 : 0
+    shortScore += fibShort ? 1 : 0
 
 int needed = math.min(minConfluences, math.max(enabledCount, 1))
 bool confirmLong = close > open and close >= low + (high - low) * 0.5
@@ -667,7 +790,7 @@ if barstate.islast
 // -----------------------------------------------------------------------------
 // Info table
 // -----------------------------------------------------------------------------
-var table info = table.new(position.top_right, 2, 13, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 14, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
     string structTxt = bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed"
@@ -697,8 +820,10 @@ if showTable and barstate.islast
     table.cell(info, 1, 10, setupActive ? px(setupTp1) : "-", text_color = color.green, text_size = size.small)
     table.cell(info, 0, 11, "TP2", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 11, setupActive ? px(setupTp2) : "-", text_color = color.lime, text_size = size.small)
-    table.cell(info, 0, 12, "Position", text_color = color.silver, text_size = size.small)
-    table.cell(info, 1, 12, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 12, "Fib", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 12, na(taggedFibLevel) ? (fibUpImpulse ? "Up swing" : fibDownImpulse ? "Down swing" : "n/a") : str.tostring(taggedFibRatio) + " @ " + px(taggedFibLevel), text_color = color.fuchsia, text_size = size.small)
+    table.cell(info, 0, 13, "Position", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 13, str.tostring(strategy.position_size), text_color = color.white, text_size = size.small)
 
 bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
 
