@@ -54,6 +54,8 @@ requireLocation = input.bool(true, "Require FVG or S/R reaction", group = grpQua
 requireHtfAlign = input.bool(true, "Require higher-timeframe VWAP alignment", group = grpQuality)
 skipLunch = input.bool(true, "Skip lunch window (1200-1330 ET)", group = grpQuality)
 oneTradePerDay = input.bool(true, "One setup per session day", group = grpQuality)
+allowReversal = input.bool(true, "Allow one opposite setup after a stop", group = grpQuality)
+allowContinuation = input.bool(true, "Allow VWAP breakout / breakdown continuation", group = grpQuality)
 
 grpTrade = "Confluence and trades"
 minConfluences = input.int(4, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
@@ -597,6 +599,15 @@ if showOpenRange and orReady and not na(orHigh) and (high >= orHigh - zoneHalf a
     taggedResTop := (close < orLow ? orLow : orHigh) + zoneHalf
     taggedResBot := (close < orLow ? orLow : orHigh) - zoneHalf
 
+bool brokeUp = (showOpenRange and orReady and not na(orHigh) and close > orHigh) or (showOvernight and not na(onHighDay) and close > onHighDay) or (showPrevDay and not na(pdHigh) and close > pdHigh) or (showSessionHL and not na(sessHigh[1]) and close > sessHigh[1])
+bool brokeDown = (showOpenRange and orReady and not na(orLow) and close < orLow) or (showOvernight and not na(onLowDay) and close < onLowDay) or (showPrevDay and not na(pdLow) and close < pdLow) or (showSessionHL and not na(sessLow[1]) and close < sessLow[1])
+bool contLong = allowContinuation and not na(vwapValue) and close > vwapValue and brokeUp
+bool contShort = allowContinuation and not na(vwapValue) and close < vwapValue and brokeDown
+if contLong
+    srLong := true
+if contShort
+    srShort := true
+
 bool vwapLong = not na(vwapValue) and ((low <= vwapValue and close > vwapValue) or (close[1] < vwapValue[1] and close > vwapValue) or (close > vwapValue and low <= vwapValue + zoneHalf))
 bool vwapShort = not na(vwapValue) and ((high >= vwapValue and close < vwapValue) or (close[1] > vwapValue[1] and close < vwapValue) or (close < vwapValue and high >= vwapValue - zoneHalf))
 bool htfLong = not useHtfVwap or na(htfVwap) or close > htfVwap
@@ -641,9 +652,14 @@ bool htfGateShort = not requireHtfAlign or htfShort
 bool locationLong = not requireLocation or fvgLong or srLong
 bool locationShort = not requireLocation or fvgShort or srShort
 var bool tradedToday = false
+var int daySetupDir = 0
+var bool daySetupStopped = false
+var bool reversalUsed = false
 if sessionStart
     tradedToday := false
-bool dayOk = not oneTradePerDay or not tradedToday
+    daySetupDir := 0
+    daySetupStopped := false
+    reversalUsed := false
 
 // -----------------------------------------------------------------------------
 // Trade levels
@@ -758,13 +774,18 @@ if setupActive and barstate.isconfirmed
         setupExpiredEvent := true
         setupActive := false
 
+if stopHitEvent
+    daySetupStopped := true
+
+bool reversalWindow = allowReversal and oneTradePerDay and tradedToday and daySetupStopped and not reversalUsed
+bool dayOk = not oneTradePerDay or not tradedToday or reversalWindow
 bool longSignal = false
 bool shortSignal = false
 
 if barstate.isconfirmed and sessionOk and orOk and lunchOk and dayOk and not setupActive
-    if longBias and confirmLong and longScore >= needed and locationLong and htfGateLong
+    if longBias and confirmLong and longScore >= needed and locationLong and htfGateLong and (not reversalWindow or daySetupDir == -1)
         longSignal := true
-    else if shortBias and confirmShort and shortScore >= needed and locationShort and htfGateShort
+    else if shortBias and confirmShort and shortScore >= needed and locationShort and htfGateShort and (not reversalWindow or daySetupDir == 1)
         shortSignal := true
 
 if longSignal
@@ -798,7 +819,12 @@ if longSignal
         setupTp2 := tp2Px
         tp1Hit := false
         lastSignalBar := bar_index
-        tradedToday := true
+        if reversalWindow
+            reversalUsed := true
+        else
+            tradedToday := true
+            daySetupDir := 1
+            daySetupStopped := false
 
 if shortSignal
     float entryPx = close
@@ -831,7 +857,12 @@ if shortSignal
         setupTp2 := tp2Px
         tp1Hit := false
         lastSignalBar := bar_index
-        tradedToday := true
+        if reversalWindow
+            reversalUsed := true
+        else
+            tradedToday := true
+            daySetupDir := -1
+            daySetupStopped := false
 
 // -----------------------------------------------------------------------------
 // Signal labels and active trade drawings
@@ -887,7 +918,7 @@ if showTable and barstate.islast
     string scoreTxt = str.tostring(longBias ? longScore : shortBias ? shortScore : math.max(longScore, shortScore)) + " / " + str.tostring(needed)
     string orTxt = not orReady ? (inOpenRange ? "Building" : "Waiting") : px(orLow) + " – " + px(orHigh)
     string onTxt = na(onLowDay) or na(onHighDay) ? "n/a" : px(onLowDay) + " – " + px(onHighDay)
-    string dayTxt = oneTradePerDay ? (tradedToday ? "Used" : "Available") : "Off"
+    string dayTxt = not oneTradePerDay ? "Off" : reversalWindow ? "Reversal" : reversalUsed ? "Used" : tradedToday ? (daySetupStopped ? "Stopped" : "Used") : "Available"
     table.cell(info, 0, 0, "Symbol", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 0, syminfo.ticker, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 1, "Session", text_color = color.silver, text_size = size.small)
