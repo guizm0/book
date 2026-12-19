@@ -66,6 +66,8 @@ useFibConf = input.bool(true, "Count Fib reaction", group = grpTrade)
 entryAtFvgMid = input.bool(false, "Recommend entry at FVG midpoint", group = grpTrade)
 stopBufferTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpTrade)
 maxStopAtr = input.float(1.0, "Maximum stop distance (ATR, 0 = off)", minval = 0.0, step = 0.1, group = grpTrade)
+stopRiskUsd = input.float(100.0, "Stop risk (USD, 0 = structure only)", minval = 0.0, step = 5.0, group = grpTrade)
+qtyContracts = input.int(2, "Contracts", minval = 1, group = grpTrade)
 tp1R = input.float(2.0, "TP1 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
 tp2R = input.float(3.0, "TP2 minimum R", minval = 0.5, step = 0.1, group = grpTrade)
 useStructureTargets = input.bool(true, "Prefer structure targets over fixed R", group = grpTrade)
@@ -101,6 +103,8 @@ tickerUpper = str.upper(syminfo.ticker)
 isMgc = str.contains(tickerUpper, "MGC")
 isMnq = str.contains(tickerUpper, "MNQ")
 isMes = str.contains(tickerUpper, "MES")
+pointValue = isMgc ? 10.0 : isMnq ? 2.0 : isMes ? 5.0 : syminfo.pointvalue
+dollarStopDist = stopRiskUsd > 0.0 and pointValue > 0.0 ? stopRiskUsd / (pointValue * qtyContracts) : na
 
 autoRoundStep = isMgc ? 10.0 : isMes ? 25.0 : isMnq ? 100.0 : close >= 1000 ? 50.0 : close >= 100 ? 10.0 : 1.0
 roundStep = roundStepOverride > 0 ? roundStepOverride : autoRoundStep
@@ -668,11 +672,26 @@ f_short_stop(float entryPx, float fvgTop, float srTop, float swing) =>
     float raw = na(invalid) ? entryPx + atrValue : invalid
     raw + stopBufferTicks * tickSize
 
+f_risk_usd(float entryPx, float stopPx, int dir) =>
+    float risk = dir == 1 ? entryPx - stopPx : stopPx - entryPx
+    risk * pointValue * qtyContracts
+
+f_tick_stop(float rawPx, int dir) =>
+    dir == 1 ? math.ceil(rawPx / tickSize) * tickSize : math.floor(rawPx / tickSize) * tickSize
+
+f_apply_stop(float entryPx, float structStop, int dir) =>
+    float stopPx = structStop
+    if not na(dollarStopDist)
+        float dollarPx = f_tick_stop(dir == 1 ? entryPx - dollarStopDist : entryPx + dollarStopDist, dir)
+        stopPx := dir == 1 ? math.min(structStop, dollarPx) : math.max(structStop, dollarPx)
+    stopPx
+
 f_stop_ok(float entryPx, float stopPx, int dir) =>
     float risk = dir == 1 ? entryPx - stopPx : stopPx - entryPx
     bool beyond = dir == 1 ? stopPx < entryPx : stopPx > entryPx
-    bool withinCap = maxStopAtr <= 0 or risk <= atrValue * maxStopAtr
-    beyond and risk > tickSize and withinCap
+    bool withinAtr = not na(dollarStopDist) or maxStopAtr <= 0 or risk <= atrValue * maxStopAtr
+    bool withinDollar = na(dollarStopDist) or f_risk_usd(entryPx, stopPx, dir) <= stopRiskUsd + 0.01
+    beyond and risk > tickSize and withinAtr and withinDollar
 
 f_next_above(float entryPx, float minPx) =>
     float best = na
@@ -769,8 +788,9 @@ if longSignal
     float entryPx = close
     if entryAtFvgMid and not na(taggedBullTop) and not na(taggedBullBot)
         entryPx := (taggedBullTop + taggedBullBot) * 0.5
-    float stopPx = f_long_stop(entryPx, taggedBullBot, taggedSupBot, swingLow1)
-    if not f_stop_ok(entryPx, stopPx, 1)
+    float structStop = f_long_stop(entryPx, taggedBullBot, taggedSupBot, swingLow1)
+    float stopPx = f_apply_stop(entryPx, structStop, 1)
+    if not f_stop_ok(entryPx, structStop, 1) or not f_stop_ok(entryPx, stopPx, 1)
         longSignal := false
     else
         float risk = entryPx - stopPx
@@ -800,8 +820,9 @@ if shortSignal
     float entryPx = close
     if entryAtFvgMid and not na(taggedBearTop) and not na(taggedBearBot)
         entryPx := (taggedBearTop + taggedBearBot) * 0.5
-    float stopPx = f_short_stop(entryPx, taggedBearTop, taggedResTop, swingHigh1)
-    if not f_stop_ok(entryPx, stopPx, -1)
+    float structStop = f_short_stop(entryPx, taggedBearTop, taggedResTop, swingHigh1)
+    float stopPx = f_apply_stop(entryPx, structStop, -1)
+    if not f_stop_ok(entryPx, structStop, -1) or not f_stop_ok(entryPx, stopPx, -1)
         shortSignal := false
     else
         float risk = stopPx - entryPx
@@ -873,7 +894,7 @@ if barstate.islast
 // -----------------------------------------------------------------------------
 // Info table
 // -----------------------------------------------------------------------------
-var table info = table.new(position.top_right, 2, 16, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
     string structTxt = bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed"
@@ -882,6 +903,7 @@ if showTable and barstate.islast
     string orTxt = not orReady ? (inOpenRange ? "Building" : "Waiting") : px(orLow) + " – " + px(orHigh)
     string onTxt = na(onLowDay) or na(onHighDay) ? "n/a" : px(onLowDay) + " – " + px(onHighDay)
     string dayTxt = oneTradePerDay ? (tradedToday ? "Used" : "Available") : "Off"
+    string riskTxt = stopRiskUsd > 0.0 ? "$" + str.tostring(stopRiskUsd, "#.##") + " / " + str.tostring(qtyContracts) + " ct" : "Structure"
     table.cell(info, 0, 0, "Symbol", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 0, syminfo.ticker, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 1, "Session", text_color = color.silver, text_size = size.small)
@@ -914,6 +936,8 @@ if showTable and barstate.islast
     table.cell(info, 1, 14, orTxt, text_color = color.blue, text_size = size.small)
     table.cell(info, 0, 15, "Day setup", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 15, dayTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 16, "Stop risk", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 16, riskTxt, text_color = color.white, text_size = size.small)
 
 bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
 
