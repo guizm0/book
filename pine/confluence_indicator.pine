@@ -57,8 +57,11 @@ oneTradePerDay = input.bool(true, "One setup per session day", group = grpQualit
 allowReversal = input.bool(true, "Allow one opposite setup after a stop or opposite CHoCH", group = grpQuality)
 allowContinuation = input.bool(true, "Allow breakout / breakdown continuation", group = grpQuality)
 useShiftBias = input.bool(true, "Use BOS / CHoCH for bias", group = grpQuality)
-requirePullback = input.bool(true, "Enter only after a pullback following BOS / CHoCH", group = grpQuality)
+requirePullback = input.bool(false, "Enter only after a pullback following BOS / CHoCH", group = grpQuality)
 showShifts = input.bool(true, "Show BOS / CHoCH labels", group = grpQuality)
+showMssCisd = input.bool(true, "Show MSS / CISD labels", group = grpQuality)
+dispAtr = input.float(0.5, "MSS displacement (ATR)", minval = 0.1, step = 0.1, group = grpQuality)
+pairBars = input.int(30, "MSS and CISD pair window (bars)", minval = 1, group = grpQuality)
 
 grpTrade = "Confluence and trades"
 minConfluences = input.int(4, "Minimum confluences", minval = 1, maxval = 6, group = grpTrade)
@@ -305,6 +308,97 @@ longBias = useShiftBias ? trendState == 1 : bullStruct
 shortBias = useShiftBias ? trendState == -1 : bearStruct
 bool bullMomentum = useShiftBias ? trendState == 1 : bullStruct
 bool bearMomentum = useShiftBias ? trendState == -1 : bearStruct
+
+// MSS: displacement close through the latest swing. CISD: close through the open of the latest opposing candle run.
+var float mssHigh = na
+var float mssLow = na
+var int runDir = 0
+var float downRunOpen = na
+var float upRunOpen = na
+var int mssDir = 0
+var int mssBar = na
+var float mssLevel = na
+var int cisdDir = 0
+var int cisdBar = na
+var float cisdLevel = na
+bool mssBull = false
+bool mssBear = false
+bool cisdBull = false
+bool cisdBear = false
+bool longReady = false
+bool shortReady = false
+var string mssTxt = "Waiting"
+var string cisdTxt = "Waiting"
+
+if not na(ph)
+    mssHigh := ph
+if not na(pl)
+    mssLow := pl
+
+if barstate.isconfirmed
+    float body = math.abs(close - open)
+    bool bullDisp = close > open and (body >= atrValue * dispAtr or (bar_index >= 2 and low > high[2]))
+    bool bearDisp = close < open and (body >= atrValue * dispAtr or (bar_index >= 2 and high < low[2]))
+    if not na(mssHigh) and close > mssHigh and bullDisp
+        mssBull := true
+        mssHigh := na
+    if not na(mssLow) and close < mssLow and bearDisp
+        mssBear := true
+        mssLow := na
+
+    if not na(downRunOpen) and close > downRunOpen
+        cisdBull := true
+        cisdLevel := downRunOpen
+        downRunOpen := na
+    if not na(upRunOpen) and close < upRunOpen
+        cisdBear := true
+        cisdLevel := upRunOpen
+        upRunOpen := na
+
+    if close < open
+        if runDir != -1
+            downRunOpen := open
+        runDir := -1
+    else if close > open
+        if runDir != 1
+            upRunOpen := open
+        runDir := 1
+
+    if mssBull
+        mssDir := 1
+        mssBar := bar_index
+        mssLevel := swingHigh1
+        mssTxt := "Bullish"
+    else if mssBear
+        mssDir := -1
+        mssBar := bar_index
+        mssLevel := swingLow1
+        mssTxt := "Bearish"
+    if cisdBull
+        cisdDir := 1
+        cisdBar := bar_index
+        cisdTxt := "Bullish"
+    else if cisdBear
+        cisdDir := -1
+        cisdBar := bar_index
+        cisdTxt := "Bearish"
+
+    if mssDir == 1 and not na(mssLevel) and close < mssLevel
+        mssDir := 0
+    if mssDir == -1 and not na(mssLevel) and close > mssLevel
+        mssDir := 0
+    if cisdDir == 1 and not na(cisdLevel) and close < cisdLevel
+        cisdDir := 0
+    if cisdDir == -1 and not na(cisdLevel) and close > cisdLevel
+        cisdDir := 0
+
+    bool pairedLong = mssDir == 1 and cisdDir == 1 and not na(mssBar) and not na(cisdBar) and math.abs(mssBar - cisdBar) <= pairBars and (mssBar == bar_index or cisdBar == bar_index)
+    bool pairedShort = mssDir == -1 and cisdDir == -1 and not na(mssBar) and not na(cisdBar) and math.abs(mssBar - cisdBar) <= pairBars and (mssBar == bar_index or cisdBar == bar_index)
+    longReady := pairedLong
+    shortReady := pairedShort
+    if longReady or shortReady
+        mssDir := 0
+        cisdDir := 0
 
 // -----------------------------------------------------------------------------
 // Fibonacci retracement from the latest confirmed swing
@@ -836,16 +930,16 @@ bool longSignal = false
 bool shortSignal = false
 
 if barstate.isconfirmed and sessionOk and orOk and lunchOk and dayOk and not setupActive
-    if longBias and pullbackLong and confirmLong and longScore >= needed and locationLong and htfGateLong and (not reversalWindow or daySetupDir == -1)
+    if longReady and (not reversalWindow or daySetupDir == -1)
         longSignal := true
-    else if shortBias and pullbackShort and confirmShort and shortScore >= needed and locationShort and htfGateShort and (not reversalWindow or daySetupDir == 1)
+    else if shortReady and (not reversalWindow or daySetupDir == 1)
         shortSignal := true
 
 if longSignal
     float entryPx = close
     if entryAtFvgMid and not na(taggedBullTop) and not na(taggedBullBot)
         entryPx := (taggedBullTop + taggedBullBot) * 0.5
-    float stopPx = f_long_stop(entryPx, taggedBullBot, taggedSupBot, swingLow1)
+    float stopPx = f_long_stop(entryPx, na, na, swingLow1)
     if not f_stop_ok(entryPx, stopPx, 1)
         longSignal := false
     else
@@ -883,7 +977,7 @@ if shortSignal
     float entryPx = close
     if entryAtFvgMid and not na(taggedBearTop) and not na(taggedBearBot)
         entryPx := (taggedBearTop + taggedBearBot) * 0.5
-    float stopPx = f_short_stop(entryPx, taggedBearTop, taggedResTop, swingHigh1)
+    float stopPx = f_short_stop(entryPx, na, na, swingHigh1)
     if not f_stop_ok(entryPx, stopPx, -1)
         shortSignal := false
     else
@@ -921,6 +1015,16 @@ if shortSignal
 // Signal labels and active trade drawings
 // -----------------------------------------------------------------------------
 var array<label> shiftLabels = array.new_label()
+if showMssCisd and (mssBull or mssBear or cisdBull or cisdBear)
+    if mssBull or mssBear
+        label mssLb = label.new(bar_index, mssBull ? low : high, "MSS", style = mssBull ? label.style_label_up : label.style_label_down, color = color.new(color.blue, 15), textcolor = color.white, size = size.tiny)
+        shiftLabels.push(mssLb)
+    if cisdBull or cisdBear
+        label cisdLb = label.new(bar_index, cisdBull ? low : high, "CISD", style = cisdBull ? label.style_label_up : label.style_label_down, color = color.new(color.purple, 15), textcolor = color.white, size = size.tiny)
+        shiftLabels.push(cisdLb)
+    while shiftLabels.size() > 40
+        label.delete(shiftLabels.shift())
+
 if showShifts and (chochBull or chochBear or bosBull or bosBear)
     string shiftTxt = chochBull ? "CHoCH" : chochBear ? "CHoCH" : "BOS"
     bool shiftUp = chochBull or bosBull
@@ -931,7 +1035,7 @@ if showShifts and (chochBull or chochBear or bosBull or bosBear)
 
 var array<label> sigLabels = array.new_label()
 if longSignal or shortSignal
-    string txt = longSignal ? "LONG " + str.tostring(longScore) : "SHORT " + str.tostring(shortScore)
+    string txt = longSignal ? "LONG MSS+CISD" : "SHORT MSS+CISD"
     label lb = label.new(bar_index, longSignal ? low : high, txt, style = longSignal ? label.style_label_up : label.style_label_down, color = longSignal ? color.new(color.teal, 10) : color.new(color.maroon, 10), textcolor = color.white, size = size.small)
     sigLabels.push(lb)
     if sigLabels.size() > 40
@@ -972,7 +1076,7 @@ if barstate.islast
 // -----------------------------------------------------------------------------
 // Info table
 // -----------------------------------------------------------------------------
-var table info = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 19, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string biasTxt = longBias ? "Long" : shortBias ? "Short" : "Neutral"
     string structTxt = (bullStruct ? "HH / HL" : bearStruct ? "LH / LL" : "Mixed") + " | " + lastShift
@@ -993,8 +1097,8 @@ if showTable and barstate.islast
     table.cell(info, 1, 4, structTxt, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 5, "Bias", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 5, biasTxt, text_color = longBias ? color.teal : shortBias ? color.maroon : color.gray, text_size = size.small)
-    table.cell(info, 0, 6, "Confluence", text_color = color.silver, text_size = size.small)
-    table.cell(info, 1, 6, scoreTxt, text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 6, "Setup rule", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 6, "MSS + CISD", text_color = color.white, text_size = size.small)
     table.cell(info, 0, 7, "Setup", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 7, setupTxt, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 8, "Entry", text_color = color.silver, text_size = size.small)
@@ -1015,11 +1119,19 @@ if showTable and barstate.islast
     table.cell(info, 1, 15, dayTxt, text_color = color.white, text_size = size.small)
     table.cell(info, 0, 16, "Shift", text_color = color.silver, text_size = size.small)
     table.cell(info, 1, 16, lastShift, text_color = color.orange, text_size = size.small)
+    table.cell(info, 0, 17, "MSS", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 17, mssTxt, text_color = color.blue, text_size = size.small)
+    table.cell(info, 0, 18, "CISD", text_color = color.silver, text_size = size.small)
+    table.cell(info, 1, 18, cisdTxt, text_color = color.purple, text_size = size.small)
 
 bgcolor(inSession ? na : color.new(color.gray, 94), title = "Outside session")
 
-alertcondition(longSignal, "Long setup", "Futures Confluence long setup on {{ticker}} {{interval}}")
-alertcondition(shortSignal, "Short setup", "Futures Confluence short setup on {{ticker}} {{interval}}")
+alertcondition(longSignal, "Long setup", "Futures MSS and CISD long setup on {{ticker}} {{interval}}")
+alertcondition(shortSignal, "Short setup", "Futures MSS and CISD short setup on {{ticker}} {{interval}}")
+alertcondition(mssBull, "Bullish MSS", "Bullish MSS on {{ticker}} {{interval}}")
+alertcondition(mssBear, "Bearish MSS", "Bearish MSS on {{ticker}} {{interval}}")
+alertcondition(cisdBull, "Bullish CISD", "Bullish CISD on {{ticker}} {{interval}}")
+alertcondition(cisdBear, "Bearish CISD", "Bearish CISD on {{ticker}} {{interval}}")
 alertcondition(stopHitEvent, "Stop hit", "Futures Confluence stop hit on {{ticker}} {{interval}}")
 alertcondition(tp1HitEvent, "TP1 hit", "Futures Confluence TP1 hit on {{ticker}} {{interval}}")
 alertcondition(tp2HitEvent, "TP2 hit", "Futures Confluence TP2 hit on {{ticker}} {{interval}}")

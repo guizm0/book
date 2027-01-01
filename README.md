@@ -1,6 +1,6 @@
 # Futures Trading
 
-TradingView Pine Script v6 tools for mapping MGC, MNQ, and MES. The scripts draw session VWAP, fair value gaps, support/resistance, Fibonacci retracement, overnight high/low, and the opening range, then recommend an entry, stop, and two targets when a higher-quality confluence setup appears.
+TradingView Pine Script v6 tools for mapping MGC, MNQ, and MES. The scripts draw session VWAP, fair value gaps, support/resistance, Fibonacci retracement, overnight high/low, and the opening range, then recommend an entry, stop, and two targets when MSS and CISD agree.
 
 These scripts do not place broker orders. They are chart tools for review and alerts. They are not financial advice.
 
@@ -19,7 +19,7 @@ Use the same inputs on both scripts if you want the chart recommendation and the
 4. Click **Save**, then **Add to chart**.
 5. Open the script settings to change session, timeframe filters, and risk inputs.
 
-The indicator can fire alerts for a new long setup, a new short setup, stop hit, TP1 hit, TP2 hit, and setup expiry.
+The indicator can fire alerts for a new long setup, a new short setup, bullish or bearish MSS, bullish or bearish CISD, stop hit, TP1 hit, TP2 hit, and setup expiry.
 
 Keep overnight bars visible on the chart so the overnight high and low can form. On futures charts that usually means leaving electronic / extended hours on.
 
@@ -41,6 +41,8 @@ Keep overnight bars visible on the chart so the overnight high and low can form.
 | Yellow / orange / fuchsia / white Fib lines | Retracement of the latest confirmed swing; 0.618 is emphasized, 0.66 and 0.702 are white |
 | LONG / SHORT label | Confirmed confluence setup, with the score |
 | CHoCH / BOS label | Change of character or break of structure |
+| MSS label | Displacement close through the latest swing high or swing low |
+| CISD label | Close through the open of the latest opposing candle run |
 | Blue / red / green lines | Recommended entry, stop, TP1, and TP2 |
 | Top-right table | Bias, structure, last BOS / CHoCH, confluence count, overnight range, opening range, and active levels |
 
@@ -48,31 +50,27 @@ Gray chart background marks bars outside the selected session.
 
 ## How a setup is scored
 
-A long recommendation needs long bias and a bullish confirmation candle. A short recommendation needs short bias and a bearish confirmation candle.
+A long setup is ready when a bullish MSS and a bullish CISD both print within the pair window. A short setup is ready when a bearish MSS and a bearish CISD both print within that window. The setup notifies on the bar where the second of those two confirms. VWAP, FVG, support/resistance, and Fib still draw on the chart. They do not have to line up before the setup is ready.
 
-**Bias**
-- Long: bullish structure state after a bullish BOS or CHoCH, or higher high plus higher low before the first shift
-- Short: bearish structure state after a bearish BOS or CHoCH, or lower high plus lower low before the first shift
-- BOS means price closed through the latest swing in the direction of the current trend
-- CHoCH means price closed through the latest swing against the current trend, which marks a possible reversal
-- Session VWAP and higher-timeframe VWAP add confluence. They do not decide the trade direction by themselves
+**MSS**
+- Bullish: a candle closes above the latest swing high with displacement
+- Bearish: a candle closes below the latest swing low with displacement
+- Displacement means the candle body is at least 0.5× ATR(14), or the break leaves a fair value gap
+- A wick through the swing does not count
 
-**Confluences** (each can be turned off)
-- Price reacts at an open FVG in the trade direction
-- Price reacts at support or resistance, including session high/low, previous-day levels, overnight high/low, opening-range high/low, and optional round numbers
-- VWAP hold or reclaim for longs; VWAP reject or loss for shorts
-- Structure agrees with the trade, including the current BOS / CHoCH trend state
-- Higher-timeframe VWAP agrees with the trade
-- Price reacts at a Fibonacci retracement of the latest swing
+**CISD**
+- Bullish: a candle closes above the opening price of the latest run of down-close candles
+- Bearish: a candle closes below the opening price of the latest run of up-close candles
+- Only the close counts. A wick through that open is not a CISD
 
-Default minimum is 4 confluences. If you disable some toggles, the script lowers the required count so it never asks for more confluences than are enabled.
+**Chart context**
+- Session VWAP, higher-timeframe VWAP, FVG, support/resistance, and Fib remain visible for review
+- BOS and CHoCH labels still mark ordinary structure breaks
 
 **Quality filters**
 - Wait until the opening range finishes before a new RTH setup
-- Require a reaction at an FVG or S/R location, including overnight and opening-range levels
-- After a BOS or CHoCH, wait for a later bar before a new setup. The shift bar itself is not an entry
-- Allow a continuation setup only when price retests the opening range, overnight high/low, previous-day high/low, or prior session high/low and closes back beyond that level
-- Higher-timeframe VWAP alignment is optional and off by default. Leave it off when that VWAP is far from price
+- MSS and CISD must both confirm in the same direction within 30 bars
+- Higher-timeframe VWAP alignment is optional and off by default
 - Skip the lunch window, `1200-1330` America/New_York
 - Allow one recommended setup per session day
 - After that setup is stopped out, or after an opposite CHoCH, allow one opposite-direction setup the same session
@@ -133,7 +131,7 @@ Backtest MNQ, MES, and MGC separately. A setting that is quiet on MES can be noi
 1. Load the indicator on MNQ 5-minute with overnight bars visible.
 2. Confirm session VWAP, open FVGs, S/R zones, Fib levels, overnight high/low, and opening range draw.
 3. Confirm no LONG or SHORT label prints during the opening range or lunch window.
-4. Wait for a BOS or CHoCH, then a later pullback into an FVG or S/R reaction. Confirm the LONG or SHORT label prints after that pullback, with Entry, SL, TP1, and TP2 in the table.
+4. Wait for MSS and CISD in the same direction. Confirm the LONG or SHORT label prints when the second of those two confirms, with Entry, SL, TP1, and TP2 in the table.
 5. In Strategy Tester, read **Total trades** together with the setup count. With 2 contracts, a stop before TP1 usually appears as two losing trades.
 6. Confirm the table marks **Day setup** as Used after that label. If that setup stops out, or an opposite CHoCH prints, **Day setup** should show Reversal, and one opposite setup may print later in the same session. The **Shift** row should show the latest BOS or CHoCH.
 7. Load the strategy on the same symbol and inputs, then run Strategy Tester.
